@@ -3,7 +3,7 @@
 # sessions, one per line:
 #   pane_id <TAB> session_name <TAB> label <TAB> status <TAB> agent
 # Panes come out grouped by session (tmux lists sessions in name order).
-# Shared by claude-cycle.sh (Cmd+Up/Down) and claude-picker.sh (fzf popup).
+# Used by claude-picker.sh (fzf popup).
 #
 # Detection mirrors rename-to-topic.sh: pane_current_command shows Claude as
 # "claude", "node" or a bare version number (the versioned binary), OpenCode
