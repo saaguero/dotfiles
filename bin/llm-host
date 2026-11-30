@@ -1,10 +1,19 @@
 #!/usr/bin/env bash
 # Print the reachable address of the LLM server (RTX 3090 Linux box).
-# Order: $SERVER_HOST override > tailnet IP (works anywhere Tailscale is up,
-# and at home it routes direct over the LAN, ~0 overhead) > LAN IP fallback
-# (covers Tailscale being off on this Mac while at home).
-# Note: if the server is powered OFF, both probes fail and this prints the
-# LAN IP; callers that poll (e.g. `pc on`) should re-run llm-host per probe.
+#
+# Order:
+#   1. $SERVER_HOST override.
+#   2. Tailscale is NOT up on this Mac (no route to the tailnet) -> LAN IP.
+#      Decided locally and instantly, no probe needed.
+#   3. Tailscale is up -> tailnet IP if it answers; otherwise LAN IP if that
+#      answers (e.g. tailscaled down on the server); otherwise (server off)
+#      the tailnet IP, since it works both at home and away once it boots.
+#
+# Callers that poll while the server boots (e.g. `pc on`) should re-run
+# llm-host per probe.
+#
+# NOTE: macOS nc ignores -w while connecting (an unreachable host blocks ~75s);
+# -G sets the real connect timeout.
 TS_IP="100.71.4.115"
 LAN_IP="192.168.0.53"
 
@@ -13,8 +22,15 @@ if [ -n "${SERVER_HOST:-}" ]; then
   exit 0
 fi
 
-if nc -z -w1 "$TS_IP" 22 2>/dev/null; then
-  echo "$TS_IP"
-else
+probe() { nc -z -G1 -w1 "$1" 22 >/dev/null 2>&1; }
+
+# Tailscale up <=> the tailnet IP is routed through a utun interface.
+if ! route -n get "$TS_IP" 2>/dev/null | grep -q 'interface: utun'; then
   echo "$LAN_IP"
+elif probe "$TS_IP"; then
+  echo "$TS_IP"
+elif probe "$LAN_IP"; then
+  echo "$LAN_IP"
+else
+  echo "$TS_IP"
 fi

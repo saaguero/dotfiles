@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # pc — power the LLM server (RTX 3090) on/off by controlling its Tuya smart plug.
 #
-#   pc on             Power the plug and wait for SSH. With BIOS "AC BACK = Always On"
-#                     the PC boots by itself. No retries: if it doesn't come up,
-#                     just run `pc off && pc on` again.
-#   pc off            Clean remote poweroff, wait for it to go down, then cut the plug.
+#   pc on             Power the plug and wait for SSH. The BIOS ("AC BACK" = Memory)
+#                     boots it when AC returns if it was "on" when cut; if the draw
+#                     stays at standby, cycles the plug (45s off) and retries once.
+#   pc off            Clean remote `systemctl halt`, wait for the halt, then cut the plug
+#                     (halt, not poweroff, so the BIOS remembers "on"; see cmd_off).
 #   pc status         Plug state + whether the server answers over SSH.
+#   pc watts          Current power draw in W (~0 standby, 40-160 running).
 #   pc toggle         Flip the plug directly (off->on / on->off), no server logic.
 #   pc adapter on     Turn the plug on directly (no boot wait).
 #   pc adapter off    Turn the plug off directly (no poweroff).
@@ -14,7 +16,12 @@
 # (chmod 600, NOT versioned). The tinytuya venv lives in ~/.local/share/llm-plug.
 set -uo pipefail
 
-HOST="${SERVER_HOST:-192.168.0.53}"
+# Server address is resolved per-probe by `llm-host` (tailnet IP first, LAN fallback;
+# honors $SERVER_HOST). Re-resolving on every probe matters for `pc on`: while the
+# server is down llm-host falls back to the LAN IP, and once it boots the tailnet IP
+# starts answering — so SSH waiting works both at home and away.
+# NOTE: the smart plug itself is LAN-only (tinytuya to PLUG_IP). Away from home,
+# switch the plug with the Smart Life app on the phone; the SSH logic here still works.
 ENV_FILE="${LLM_PLUG_ENV:-$HOME/.config/llm-plug.env}"
 VENV_PY="$HOME/.local/share/llm-plug/venv/bin/python"
 
@@ -52,50 +59,118 @@ d = tinytuya.OutletDevice(
     local_key=env["PLUG_KEY"], version=float(env.get("PLUG_VERSION", "3.4")))
 d.set_socketRetryLimit(3)
 action = sys.argv[1]
-if action == "on":
-    print(d.turn_on())
-elif action == "off":
-    print(d.turn_off())
+
+def status():
+    st = d.status()
+    # tinytuya reports failures as a dict with "Error" instead of raising.
+    if not isinstance(st, dict) or "Error" in st or "dps" not in st:
+        sys.exit(f"plug: cannot reach plug at {env['PLUG_IP']}: {st}")
+    return st
+
+if action in ("on", "off"):
+    want = action == "on"
+    res = d.turn_on() if want else d.turn_off()
+    if isinstance(res, dict) and "Error" in res:
+        sys.exit(f"plug: turn {action} failed at {env['PLUG_IP']}: {res}")
+    # Read back the relay state: a dropped ack must not pass as success.
+    if bool(status()["dps"].get("1")) != want:
+        sys.exit(f"plug: relay did not switch {action}")
+    print(action)
 elif action == "status":
-    print(d.status())
+    print(status())
+elif action == "watts":
+    # Force a fresh reading (otherwise the plug reports cached values); dps 19 is W*10.
+    d.updatedps([18, 19, 20])
+    import time; time.sleep(1)
+    print(status()["dps"].get("19", 0) / 10)
 elif action == "state":
-    print("on" if d.status().get("dps", {}).get("1") else "off")
+    print("on" if status()["dps"].get("1") else "off")
 else:
     sys.exit(f"plug: invalid action '{action}'")
 PY
 }
 
-ssh_up()   { nc -z -w2 "$HOST" 22 2>/dev/null; }
-wait_ssh() { local i; for ((i=0; i<90; i+=2)); do ssh_up && return 0; sleep 2; done; return 1; }
-wait_down(){ local i; for ((i=0; i<60; i++));  do ssh_up || return 0; sleep 1; done; return 1; }
+# -G is the real connect timeout on macOS nc (-w alone blocks ~75s on a dead host).
+# Waits are bounded by wall-clock time ($SECONDS), not by iteration count.
+ssh_up()   { nc -z -G2 -w2 "$(llm-host)" 22 >/dev/null 2>&1; }
+wait_ssh() { local end=$((SECONDS + 180)); while ((SECONDS < end)); do ssh_up && return 0; sleep 2; done; return 1; }
+wait_down(){ local end=$((SECONDS + 90));  while ((SECONDS < end)); do ssh_up || return 0; sleep 2; done; return 1; }
 
-cmd_on() {
-  echo "→ Powering the plug on..."; plug on >/dev/null
-  echo "→ Waiting for SSH on $HOST..."
-  wait_ssh && { echo "✓ Server up."; return 0; }
-  die "no SSH yet; if it didn't boot, run: pc off && pc on"
+# Booting draws 70W+ within seconds of AC power; a PC that stays in standby (<10W)
+# did not see the AC-restore edge.
+wait_booting(){ local end=$((SECONDS + 25)) w; while ((SECONDS < end)); do sleep 3
+  w=$(plug watts 2>/dev/null) && awk -v w="$w" 'BEGIN{exit !(w >= 20)}' && return 0; done; return 1; }
+
+# BIOS "AC BACK = Always On" boots only on an AC-restore edge, and the PSU holds
+# standby power for a while after the plug is cut: 10s off was NOT enough
+# (2026-11-30), 45s worked. So a plug that is already on, or was cut only a few
+# seconds ago, does not boot the PC. Detect that by power draw and cycle.
+cycle_off() {
+  echo "→ PC is not booting; cutting power for 45s so the BIOS sees an AC loss..."
+  plug off >/dev/null || die "could not turn the plug off"
+  sleep 45
 }
 
+cmd_on() {
+  if ssh_up; then echo "✓ Server already up."; return 0; fi
+  local st try; st=$(plug state) || die "could not read the plug state"
+  [ "$st" = "on" ] && cycle_off
+  for try in 1 2; do
+    echo "→ Powering the plug on..."; plug on >/dev/null || die "could not turn the plug on"
+    echo "→ Checking that the PC starts drawing power..."
+    wait_booting && break
+    [ "$try" = 2 ] && die "PC still in standby after two power cycles; check the PSU switch / BIOS AC-back setting"
+    cycle_off
+  done
+  echo "→ Booting; waiting for SSH on the server..."
+  wait_ssh && { echo "✓ Server up."; return 0; }
+  die "drawing power but no SSH after 3 min; check the screen (GRUB / boot issue?)"
+}
+
+# The BIOS "AC BACK" is effectively "Memory" (Gigabyte Z170X-Gaming 5, verified
+# 2026-11-30): after a clean `poweroff` it stays off when AC returns, so `pc on`
+# could not boot it. Instead we `systemctl halt`: services stop, disks unmount and
+# sync, but the board never enters soft-off, so the BIOS remembers "on" and the
+# next AC restore boots it. Halt signature (measured): network drops ~10s after
+# the command, then draw jumps to a steady ~75-85W (halted CPU spin, GPU driver
+# gone) at ~15s.
+pinging()   { ping -c1 -t1 "$(llm-host)" >/dev/null 2>&1; }
+wait_nonet(){ local end=$((SECONDS + 90)); while ((SECONDS < end)); do pinging || return 0; sleep 1; done; return 1; }
+# A busy machine can already draw >65W while shutting down, so require two
+# consecutive steady readings (within 3W); callers also wait a fixed minimum first.
+wait_halt_draw(){ local end=$((SECONDS + 45)) w prev=""; while ((SECONDS < end)); do
+  w=$(plug watts 2>/dev/null) || { sleep 2; continue; }
+  [ -n "$prev" ] && awk -v w="$w" -v p="$prev" 'BEGIN{d=w-p; if(d<0)d=-d; exit !(w >= 65 && p >= 65 && d < 3)}' && return 0
+  prev=$w; sleep 2; done; return 1; }
+
 cmd_off() {
-  echo "→ Remote poweroff..."
-  ssh-santi-linux 'sudo poweroff' || true     # the SSH session drops as the system goes down
-  echo "→ Waiting for the server to go down..."
-  wait_down || echo "  (still responding; cutting power anyway)"
-  sleep 10   # margin: network drops before the final disk unmount/sync finishes
-  echo "→ Cutting the plug power..."; plug off >/dev/null
+  if ssh_up; then
+    echo "→ Remote halt (clean shutdown, board stays powered)..."
+    ssh-santi-linux 'sudo -n systemctl halt' || true   # the SSH session drops as the system goes down
+    echo "→ Waiting for the network to go down..."
+    wait_nonet || echo "  (still answering ping after 90s; cutting power anyway)"
+    echo "→ Waiting for the halt to complete..."
+    sleep 12   # measured: the halt lands ~5s after the network drops; keep a wide margin
+    wait_halt_draw || echo "  (no halt signature after 45s; cutting anyway)"
+    sleep 5   # margin after the halt signature
+  else
+    echo "→ Server not answering over SSH; already down."
+  fi
+  echo "→ Cutting the plug power..."; plug off >/dev/null || die "could not turn the plug off"
   echo "✓ Server off and unpowered."
 }
 
 cmd_status() {
-  echo -n "Plug: "; plug status
-  echo -n "SSH ($HOST): "; ssh_up && echo "up ✓" || echo "no response ✗"
+  echo -n "Plug: "; plug state || true
+  echo -n "Draw: "; plug watts 2>/dev/null | sed 's/$/ W/' || echo "?"
+  echo -n "SSH ($(llm-host)): "; ssh_up && echo "up ✓" || echo "no response ✗"
 }
 
 # Direct plug control (no server poweroff/boot logic) --------------------------
 cmd_adapter() {  # $1 = on|off
   case "${1:-}" in
-    on)  echo "→ Adapter ON...";  plug on  >/dev/null; echo "✓ Adapter is ON." ;;
-    off) echo "→ Adapter OFF..."; plug off >/dev/null; echo "✓ Adapter is OFF." ;;
+    on)  echo "→ Adapter ON...";  plug on  >/dev/null || die "could not turn the plug on"; echo "✓ Adapter is ON." ;;
+    off) echo "→ Adapter OFF..."; plug off >/dev/null || die "could not turn the plug off"; echo "✓ Adapter is OFF." ;;
     *)   die "usage: pc adapter on | off" ;;
   esac
 }
@@ -103,9 +178,9 @@ cmd_adapter() {  # $1 = on|off
 cmd_toggle() {
   local st; st=$(plug state) || die "could not read adapter state"
   if [ "$st" = "on" ]; then
-    echo "→ Adapter is ON → turning OFF..."; plug off >/dev/null; echo "✓ Adapter is OFF."
+    echo "→ Adapter is ON → turning OFF..."; plug off >/dev/null || die "could not turn the plug off"; echo "✓ Adapter is OFF."
   else
-    echo "→ Adapter is OFF → turning ON..."; plug on >/dev/null; echo "✓ Adapter is ON."
+    echo "→ Adapter is OFF → turning ON..."; plug on >/dev/null || die "could not turn the plug on"; echo "✓ Adapter is ON."
   fi
 }
 
@@ -114,6 +189,7 @@ case "${1:-}" in
   off)     cmd_off ;;
   status)  cmd_status ;;
   toggle)  cmd_toggle ;;
+  watts)   plug watts ;;
   adapter) shift; cmd_adapter "${1:-}" ;;
-  *)       die "usage: pc on | off | status | toggle | adapter <on|off>" ;;
+  *)       die "usage: pc on | off | status | watts | toggle | adapter <on|off>" ;;
 esac
