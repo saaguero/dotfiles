@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# SSH into the desktop when it is booted into Windows (same box as the LLM server).
+# Windows shares the NIC, so it gets the same LAN IP as Linux; it has no tailnet
+# node, so `llm-host` falls back to the LAN IP when the tailnet IP does not answer.
+# Host key checks are off because Linux and Windows present different keys on one IP.
+ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
+  -o ConnectTimeout=5 "aguer@$(llm-host)" "$@"
