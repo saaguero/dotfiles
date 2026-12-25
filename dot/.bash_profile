@@ -14,6 +14,10 @@
 
 [ -z "$XDG_CONFIG_HOME" ] && export XDG_CONFIG_HOME=$HOME/.config
 
+# Marks this file as loaded for the Linux bootstrap at the top of .bashrc.
+# Not exported on purpose: every new shell has to load it again.
+__bash_profile_loaded=1
+
 # rg doesn't suport XDG_CONFIG_HOME, but we can point it using its env var
 export RIPGREP_CONFIG_PATH="$HOME/.config/ripgrep/config"
 
@@ -34,7 +38,7 @@ __load_completions() {
 	__completions_loaded=1
 	source ~/.completions
 	source ~/.complete_alias
-	source /opt/homebrew/opt/fzf/shell/completion.bash
+	[ -r "$__fzf_shell/completion.bash" ] && source "$__fzf_shell/completion.bash"
 }
 __load_completions_first_tab() {
 	complete -r -D 2>/dev/null   # drop this bootstrap (bash-completion installs its own -D)
@@ -51,8 +55,11 @@ __load_completions_precmd() {
 }
 PROMPT_COMMAND="__load_completions_precmd;${PROMPT_COMMAND:+$PROMPT_COMMAND}"
 
-# fzf: key bindings (Ctrl-R etc.) eagerly from brew's static file (no fork)
-source /opt/homebrew/opt/fzf/shell/key-bindings.bash
+# fzf: key bindings (Ctrl-R etc.) eagerly from the package's static file (no fork).
+# Homebrew keeps the shell files under its fzf prefix, Arch under /usr/share/fzf.
+__fzf_shell=/opt/homebrew/opt/fzf/shell
+[ -d "$__fzf_shell" ] || __fzf_shell=/usr/share/fzf
+[ -r "$__fzf_shell/key-bindings.bash" ] && source "$__fzf_shell/key-bindings.bash"
 source ~/.local/bin/z.sh
 
 # Case-insensitive globbing (used in pathname expansion)

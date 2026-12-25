@@ -47,8 +47,15 @@ else
     alias ll="ls -laF --color"
     alias path="readlink -f"
     alias stripcolor="sed 's/\x1B\[([0-9]{1,2}(;[0-9]{1,2})?)?[m|K]//g' -r"
-    alias pbcopy='xclip -selection clipboard'
-    alias pbpaste='xclip -selection clipboard -o'
+    # Functions, not aliases: ~/.functions is sourced before this file and
+    # calls pbcopy from inside functions, where an alias would not expand.
+    if hash wl-copy &>/dev/null; then
+        pbcopy() { wl-copy "$@"; }
+        pbpaste() { wl-paste --no-newline "$@"; }
+    else
+        pbcopy() { xclip -selection clipboard "$@"; }
+        pbpaste() { xclip -selection clipboard -o "$@"; }
+    fi
     alias grep='grep --color'
 
     if hash vim &>/dev/null; then
@@ -62,7 +69,9 @@ else
         alias say='echo "$1" | espeak -s 120 2>/dev/null'
     fi
 
-    if hash gnome-open &>/dev/null; then
+    if hash xdg-open &>/dev/null; then
+        alias open=xdg-open
+    elif hash gnome-open &>/dev/null; then
         alias open=gnome-open
     fi
 fi

@@ -275,9 +275,12 @@ alias decompress="tar -xzf"
 
 # Open files/URLs in Vivaldi, e.g. `vivaldi notes.md` (markdown renders
 # via the Markdown Viewer extension with file URL access enabled).
-vivaldi() {
-  open -a "Vivaldi" "$@"
-}
+# macOS only: on Linux `vivaldi` is the real binary and already takes files/URLs.
+if [[ $OSTYPE == darwin* ]]; then
+  vivaldi() {
+    open -a "Vivaldi" "$@"
+  }
+fi
 
 # --- Yazi (file manager) ---
 # Official wrapper: on quit, cd the shell into yazi's last directory.

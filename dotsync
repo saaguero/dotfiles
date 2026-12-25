@@ -50,6 +50,13 @@ update_folders() {
     (
         configs=`find . -mindepth 1 -maxdepth 1 -type d`
         for c in $configs; do
+            # macOS-only apps: nothing reads these configs on Linux
+            case "$(uname)-${c#./}" in
+                Linux-karabiner|Linux-hammerspoon)
+                    log "    skipping (macOS only): ${c#./}"
+                    continue
+                    ;;
+            esac
             directory=${2%/}/${c#./}
             # Mirror repo -> dest (a repo deletion is reflected), but NEVER wipe
             # secret files that live ONLY in the destination and are gitignored
@@ -133,7 +140,7 @@ update_files $BASE_PATH/dot $HOME
 update_folders $BASE_PATH/config $XDG_CONFIG_HOME
 
 # vim config lives in its own repo, cloned independently (see ./init)
-DOTVIM_DIR="${DOTVIM_DIR:-$HOME/dotvim}"
+DOTVIM_DIR="${DOTVIM_DIR:-${BASE_PATH%/*}/dotvim}"
 if [ -f "$DOTVIM_DIR/.vimrc" ]; then
     copy $DOTVIM_DIR/.vimrc $HOME/.vimrc
 else
@@ -141,7 +148,36 @@ else
 fi
 copy $BASE_PATH/dotsync $HOME/.local/bin/dotsync
 
-copy $BASE_PATH/obsidian/.obsidian.vimrc $OBSIDIAN_VAULT/
+# Linux-only pieces. omarchy/ holds what is specific to Omarchy (Hyprland config
+# and the helper commands its key bindings call); linux/ holds what works on any
+# Linux desktop. Files are copied one by one: ~/.config/hypr also contains
+# Omarchy's own files and the per-machine monitors.lua, which stay untouched.
+if [ "$(uname)" == "Linux" ]; then
+    if [ -d /usr/share/omarchy ]; then
+        update_files $BASE_PATH/omarchy/hypr $XDG_CONFIG_HOME/hypr
+        update_files $BASE_PATH/omarchy/bin $HOME/.local/bin
+        log "NOTE: Hyprland reloads its config by itself; check it with: hyprctl configerrors"
+    fi
+    # keyd runs as root and reads /etc/keyd: installing it needs sudo, so only report
+    if ! cmp -s "$BASE_PATH/linux/keyd/default.conf" /etc/keyd/default.conf; then
+        log "NOTE: keyd config differs from the repo. Install it with:"
+        log "      sudo install -Dm644 $BASE_PATH/linux/keyd/default.conf /etc/keyd/default.conf && sudo keyd reload"
+    fi
+fi
+
+# Ghostty has no per-OS conditionals: its config includes an optional os.conf,
+# which exists only where an OS needs overrides (a copy of linux.conf on Linux).
+if [ "$(uname)" == "Linux" ] && [ -f "$BASE_PATH/config/ghostty/linux.conf" ]; then
+    copy "$BASE_PATH/config/ghostty/linux.conf" "$XDG_CONFIG_HOME/ghostty/os.conf"
+fi
+
+# The vault is not on every machine (and $OBSIDIAN_VAULT is still unset on the
+# very first run, which would turn the target into "/").
+if [ -n "$OBSIDIAN_VAULT" ] && [ -d "$OBSIDIAN_VAULT" ]; then
+    copy $BASE_PATH/obsidian/.obsidian.vimrc $OBSIDIAN_VAULT/
+else
+    log "WARN: Obsidian vault not found at '${OBSIDIAN_VAULT:-<unset>}', skipping .obsidian.vimrc"
+fi
 
 # handle personal repository if available (cloned independently, not a submodule)
 # NOTE: require PERSONAL_DIR non-empty first -- otherwise "$PERSONAL_DIR/bin" is

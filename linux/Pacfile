@@ -1,0 +1,29 @@
+# Packages for an Arch-based machine (the Linux counterpart of dot/.Brewfile).
+# Install with ./pacman-init. One package per line; "#" starts a comment.
+# Some of these already ship with Omarchy: listing them keeps this file enough
+# for any pacman system.
+
+# Shell and terminal
+bash-completion
+fzf
+ripgrep
+fd
+jq
+tree
+tmux
+wl-clipboard
+
+# Editor: gvim is vim built with system clipboard support (it replaces `vim`)
+gvim
+
+# Git
+git
+gitleaks
+lazygit
+
+# Files
+yazi
+rsync
+
+# Keyboard: hyper key remap (linux/keyd/default.conf)
+keyd

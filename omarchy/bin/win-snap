@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Mac-style window placement for Hyprland (Omarchy).
+
+  win-snap left|right|up|down   put the active window on that half of its monitor;
+                                if it is already there, send it to the next
+                                monitor in that direction (landing on the near half)
+  win-snap max                  maximize the active window (always, never toggles off)
+  win-snap <action> <address>   same, for a given window instead of the active one
+
+Every placement floats the window and sizes it by hand (`max` fills the whole
+monitor), which fits Omarchy's floating workspace layout: windows overlap as on
+the Mac and nothing else is rearranged.
+"""
+import json
+import subprocess
+import sys
+
+TITLEBAR_HEIGHT = 30  # same as Omarchy workspace-modes.lua
+TOLERANCE = 12  # px of slack when checking "is it already on this half"
+OPPOSITE = {"left": "right", "right": "left", "up": "down", "down": "up"}
+
+
+def hypr_json(what):
+    return json.loads(subprocess.run(["hyprctl", "-j", what], capture_output=True, text=True).stdout)
+
+
+def dispatch(*calls):
+    lua = " ".join("hl.dispatch(%s)" % c for c in calls)
+    subprocess.run(["hyprctl", "eval", lua], capture_output=True)
+
+
+def logical_rect(mon):
+    w, h = mon["width"] / mon["scale"], mon["height"] / mon["scale"]
+    if mon["transform"] % 2 == 1:  # rotated 90 or 270 degrees
+        w, h = h, w
+    reserved = mon.get("reserved") or [0, 0, 0, 0]
+    left, top, right, bottom = reserved
+    return (mon["x"] + left, mon["y"] + top, round(w) - left - right, round(h) - top - bottom)
+
+
+def half(rect, side):
+    x, y, w, h = rect
+    if side == "left":
+        return (x, y, w // 2, h)
+    if side == "right":
+        return (x + w // 2, y, w - w // 2, h)
+    if side == "up":
+        return (x, y, w, h // 2)
+    return (x, y + h // 2, w, h - h // 2)
+
+
+def neighbor(monitors, current, side):
+    """Nearest monitor lying fully on that side of the current one, or None."""
+    cx, cy, cw, ch = logical_rect(current)
+    best, best_gap = None, None
+    for mon in monitors:
+        if mon["id"] == current["id"] or mon.get("disabled"):
+            continue
+        x, y, w, h = logical_rect(mon)
+        gap = {"left": cx - (x + w), "right": x - (cx + cw), "up": cy - (y + h), "down": y - (cy + ch)}[side]
+        if gap < -TOLERANCE:
+            continue
+        if best is None or gap < best_gap:
+            best, best_gap = mon, gap
+    return best
+
+
+def main():
+    action = sys.argv[1] if len(sys.argv) > 1 else ""
+    if action not in ("left", "right", "up", "down", "max"):
+        sys.exit("usage: win-snap left|right|up|down|max")
+
+    if len(sys.argv) > 2:  # explicit window address, for scripts and tests
+        win = next((c for c in hypr_json("clients") if c["address"] == sys.argv[2]), None)
+    else:
+        win = hypr_json("activewindow")
+    if not win or "address" not in win:
+        return
+    target = 'window = "address:%s"' % win["address"]
+
+    monitors = hypr_json("monitors")
+    # A window placed by coordinates can sit on another monitor than the one
+    # Hyprland still reports for it, so go by where its center actually is.
+    cx, cy = win["at"][0] + win["size"][0] / 2, win["at"][1] + win["size"][1] / 2
+    current = next(m for m in monitors if m["id"] == win["monitor"])
+    for mon in monitors:
+        x, y, w, h = logical_rect(mon)
+        if x <= cx < x + w and y <= cy < y + h:
+            current = mon
+            break
+    border = 0
+    try:
+        border = hypr_json("getoption general:border_size").get("int", 0)
+    except (ValueError, AttributeError):
+        pass
+
+    # Floating windows carry an Omarchy titlebar above them; leave room for it.
+    # (Hiding them was tried and reverted: the top bar then covers app content.)
+    titlebar = TITLEBAR_HEIGHT
+
+    def inner(rect):
+        x, y, w, h = rect
+        return (x + border, y + border + titlebar, w - 2 * border, h - 2 * border - titlebar)
+
+    if action == "max":
+        goal = inner(logical_rect(current))
+        calls = []
+        if win["fullscreen"] != 0:
+            mode = "fullscreen" if win["fullscreen"] == 2 else "maximized"
+            calls.append("hl.dsp.window.fullscreen({ mode = \"%s\", action = \"unset\", %s })" % (mode, target))
+        if not win["floating"]:
+            calls.append("hl.dsp.window.float({ action = \"on\", %s })" % target)
+        calls.append("hl.dsp.window.resize({ %s, x = %d, y = %d })" % (target, goal[2], goal[3]))
+        calls.append("hl.dsp.window.move({ %s, x = %d, y = %d })" % (target, goal[0], goal[1]))
+        calls.append("hl.dsp.window.alter_zorder({ mode = \"top\", %s })" % target)
+        dispatch(*calls)
+        return
+
+    goal = inner(half(logical_rect(current), action))
+    now = (win["at"][0], win["at"][1], win["size"][0], win["size"][1])
+    already = win["floating"] and win["fullscreen"] == 0 and all(abs(a - b) <= TOLERANCE for a, b in zip(now, goal))
+    if already:
+        other = neighbor(monitors, current, action)
+        if other is None:
+            return
+        goal = inner(half(logical_rect(other), OPPOSITE[action]))
+        current = other
+
+    calls = []
+    if win["fullscreen"] != 0:
+        mode = "fullscreen" if win["fullscreen"] == 2 else "maximized"
+        calls.append("hl.dsp.window.fullscreen({ mode = \"%s\", action = \"unset\", %s })" % (mode, target))
+    if not win["floating"]:
+        calls.append("hl.dsp.window.float({ action = \"on\", %s })" % target)
+    if current["id"] != win["monitor"]:
+        calls.append("hl.dsp.window.move({ monitor = \"%s\", %s })" % (current["name"], target))
+    calls.append("hl.dsp.window.resize({ %s, x = %d, y = %d })" % (target, goal[2], goal[3]))
+    calls.append("hl.dsp.window.move({ %s, x = %d, y = %d })" % (target, goal[0], goal[1]))
+    calls.append("hl.dsp.window.alter_zorder({ mode = \"top\", %s })" % target)
+    dispatch(*calls)
+
+
+if __name__ == "__main__":
+    main()

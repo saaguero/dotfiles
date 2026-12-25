@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # External repos are independent clones, not git submodules (simpler to maintain).
 
-DOTVIM_DIR="${DOTVIM_DIR:-$HOME/dotvim}"
+# Sibling repos default to the folder that holds this checkout.
+PARENT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+DOTVIM_DIR="${DOTVIM_DIR:-$PARENT_DIR/dotvim}"
 
 if [ -d "$DOTVIM_DIR/.git" ]; then
     echo "Updating dotvim at $DOTVIM_DIR"
@@ -16,7 +18,7 @@ fi
 # The personal repo is private: cloning it is a deliberate manual act (not every
 # machine should have it). But if it IS here, this machine was opted in, so keep
 # it updated. GIT_TERMINAL_PROMPT=0 avoids hanging on hosts without credentials.
-PERSONAL_DIR="${PERSONAL_DIR:-$HOME/personal}"
+PERSONAL_DIR="${PERSONAL_DIR:-$PARENT_DIR/personal}"
 if [ -d "$PERSONAL_DIR/.git" ]; then
     echo "Updating personal repo at $PERSONAL_DIR"
     GIT_TERMINAL_PROMPT=0 git -C "$PERSONAL_DIR" pull --ff-only || echo "WARN: could not fast-forward $PERSONAL_DIR (no credentials or local changes?), update it manually."

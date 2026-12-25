@@ -5,6 +5,10 @@
 # if missing). To disable theming: comment this line out, reload cmd+shift+,
 config-file = ?"themes/current.conf"
 
+# Per-OS overrides, loaded after this file. os.conf is created by dotsync
+# only where it is needed (on Linux it is a copy of linux.conf).
+config-file = ?"os.conf"
+
 cursor-style = block
 cursor-style-blink = false
 

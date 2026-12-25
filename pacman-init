@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Installs the packages listed in linux/Pacfile (Arch-based systems).
+set -euo pipefail
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+PACFILE="$DIR/linux/Pacfile"
+
+if ! command -v pacman >/dev/null 2>&1; then
+    echo "pacman-init: pacman not found, this script is for Arch-based systems." >&2
+    exit 1
+fi
+
+# Strip comments and blank lines
+mapfile -t packages < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$PACFILE")
+echo "Installing ${#packages[@]} packages from $PACFILE"
+
+# gvim replaces vim: remove vim first so pacman does not stop on the conflict
+if pacman -Qq vim >/dev/null 2>&1 && printf '%s\n' "${packages[@]}" | grep -qx gvim; then
+    sudo pacman -Rdd --noconfirm vim
+fi
+
+sudo pacman -S --needed "${packages[@]}"

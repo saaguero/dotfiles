@@ -2,11 +2,14 @@
 
 ## Installation
 
-- Clone repository to `~/dotfiles`.
+- Clone repository to `~/dotfiles` (or any folder, e.g. `~/projects/dotfiles`: `dotsync` records
+  where the checkout lives, and the sibling repos are expected next to it).
 - Run `~/dotfiles/init` to clone the external repos (e.g. [dotvim](https://github.com/saaguero/dotvim) into `~/dotvim`).
 - If you are using Mac:
   - `~/dotfiles/brew-init` to install the packages.
   - `~/dotfiles/macos-init` to set up the macOS defaults.
+- If you are using Arch Linux / Omarchy:
+  - `~/dotfiles/pacman-init` to install the packages.
 - Copy the dotfiles and configs with `~/dotfiles/dotsync`.
 
 On any change, you need to re-run `dotsync` to apply the changes.

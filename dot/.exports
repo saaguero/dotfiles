@@ -8,8 +8,10 @@ fi
 [ -d "$DOTFILES/dot" ] || DOTFILES=$HOME/dotfiles
 export DOTFILES
 export OBSIDIAN_VAULT=$HOME/Documents/vault
-export PERSONAL_DIR=$HOME/personal
-export DOTVIM_DIR=$HOME/dotvim
+# Sibling repos live next to the dotfiles checkout (~/dotvim next to ~/dotfiles,
+# or ~/projects/dotvim next to ~/projects/dotfiles).
+export PERSONAL_DIR=${DOTFILES%/*}/personal
+export DOTVIM_DIR=${DOTFILES%/*}/dotvim
 
 # Make vim the default editor
 if hash vim &>/dev/null; then
