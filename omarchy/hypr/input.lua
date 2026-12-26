@@ -72,3 +72,12 @@
 
 -- Pointer speed: -1.0 (slowest) to 1.0 (fastest), 0 is the default.
 hl.config({ input = { sensitivity = -0.8 } })
+
+-- Per-machine overrides (e.g. a laptop touchpad). The file is not in the
+-- dotfiles and dotsync leaves it alone, like monitors.lua.
+local input_local = os.getenv("HOME") .. "/.config/hypr/input-local.lua"
+local input_local_file = io.open(input_local)
+if input_local_file then
+  input_local_file:close()
+  dofile(input_local)
+end
