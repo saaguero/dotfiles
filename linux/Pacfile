@@ -27,3 +27,9 @@ rsync
 
 # Keyboard: hyper key remap (linux/keyd/default.conf)
 keyd
+
+# Desktop apps that the Hyprland bindings launch (omarchy/hypr/bindings.lua):
+# Hyper+F terminal, Hyper+A browser. On Omarchy also run
+# `omarchy-install-terminal ghostty` to make Ghostty the default terminal.
+ghostty
+vivaldi

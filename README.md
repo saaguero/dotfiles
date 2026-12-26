@@ -10,6 +10,8 @@
   - `~/dotfiles/macos-init` to set up the macOS defaults.
 - If you are using Arch Linux / Omarchy:
   - `~/dotfiles/pacman-init` to install the packages.
+  - On Omarchy, after `dotsync`: `~/dotfiles/omarchy-init` to set the preferences Omarchy keeps as
+    local state (Ghostty as default terminal, floating windows, hidden dock, no screensaver).
 - Copy the dotfiles and configs with `~/dotfiles/dotsync`.
 
 On any change, you need to re-run `dotsync` to apply the changes.
