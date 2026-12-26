@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+#
+# Pick a remote machine with fzf and open an SSH session to it in a NEW WINDOW
+# of the current tmux session (Ghostty cmd+shift+l).
+#
+# The machine list is NOT in the dotfiles (this repo is public): it is read
+# from the private "fleet" repo cloned next to this checkout (<parent>/fleet/hosts).
+# Format, one machine per line: name, SSH user, then addresses to try in order.
+#   omarchy-desktop  santi  ubuntu  192.168.0.53
+
+# $DOTFILES can be stale here (a long-lived tmux server keeps the value it was
+# started with), so trust it only if it points at a real checkout; otherwise
+# use the path dotsync recorded.
+dotfiles_dir=$DOTFILES
+if [[ ! -d $dotfiles_dir/dot ]]; then
+    dotfiles_dir=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/path" 2> /dev/null)
+fi
+hosts_file="${FLEET_HOSTS:-${dotfiles_dir%/*}/fleet/hosts}"
+
+if [[ ! -f $hosts_file ]]; then
+    echo "tmux-remote: machine list not found at $hosts_file"
+    echo "Clone the private fleet repo next to the dotfiles checkout."
+    read -r -n 1 -s -p "Press any key to close"
+    exit 1
+fi
+
+# True when something accepts connections on port 22 of the given address.
+probe() {
+    case "$(uname)" in
+        # macOS nc ignores -w while connecting: -G is the real connect timeout
+        Darwin) nc -z -G1 -w1 "$1" 22 ;;
+        *) timeout 1 bash -c "exec 3<>/dev/tcp/$1/22" ;;
+    esac > /dev/null 2>&1
+}
+
+# Print "name <TAB> state <TAB> user@address" using the first address that answers.
+resolve() {
+    local name=$1 user=$2 addr
+    shift 2
+    for addr in "$@"; do
+        if probe "$addr"; then
+            printf '%s\tup\t%s@%s\n' "$name" "$user" "$addr"
+            return
+        fi
+    done
+    printf '%s\tdown\t%s@%s\n' "$name" "$user" "$1"
+}
+
+# Probe every machine in parallel (skipping this one) so the list shows up fast.
+self=$(uname -n)
+self=${self%%.*}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+n=0
+while read -r name user addrs; do
+    [[ -z $name || $name == \#* || $name == "$self" ]] && continue
+    n=$((n + 1))
+    # shellcheck disable=SC2086  # addrs is a space-separated list on purpose
+    resolve "$name" "$user" $addrs > "$tmp/$(printf '%03d' "$n")" &
+done < "$hosts_file"
+wait
+
+selected=$(cat "$tmp"/* 2> /dev/null | column -t -s $'\t' | fzf --prompt 'remote> ' --header 'Enter: open an SSH window')
+[[ -z $selected ]] && exit 0
+
+read -r name state target <<< "$selected"
+if [[ $state != up ]]; then
+    msg="$name is not reachable (tried the addresses in $hosts_file)"
+    if [[ -n $TMUX ]]; then tmux display-message "$msg"; else echo "$msg"; fi
+    exit 1
+fi
+
+if [[ -n $TMUX ]]; then
+    tmux new-window -n "$name" "ssh $target"
+else
+    exec ssh "$target"
+fi

@@ -80,5 +80,5 @@ keybind = cmd+shift+down=esc:q)
 keybind = cmd+j=esc:qj
 keybind = cmd+l=esc:ql
 
-# New window SSHing into the home Linux box
+# Pick a remote machine and SSH into it in a new window (tmux-remote)
 keybind = cmd+shift+l=esc:qG
