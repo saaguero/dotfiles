@@ -140,7 +140,9 @@ update_files $BASE_PATH/dot $HOME
 update_folders $BASE_PATH/config $XDG_CONFIG_HOME
 
 # vim config lives in its own repo, cloned independently (see ./init)
-DOTVIM_DIR="${DOTVIM_DIR:-${BASE_PATH%/*}/dotvim}"
+# An inherited DOTVIM_DIR can be stale (set by an older ~/.exports, before the
+# checkout moved): trust it only when it holds a .vimrc.
+[ -f "$DOTVIM_DIR/.vimrc" ] || DOTVIM_DIR="${BASE_PATH%/*}/dotvim"
 if [ -f "$DOTVIM_DIR/.vimrc" ]; then
     copy $DOTVIM_DIR/.vimrc $HOME/.vimrc
 else
@@ -183,6 +185,8 @@ fi
 # NOTE: require PERSONAL_DIR non-empty first -- otherwise "$PERSONAL_DIR/bin" is
 # "/bin", [ -d /bin ] is true, and this copies ALL of /bin into ~/.local/bin
 # (the 2026-07-08 incident: broken arm64e copies that macOS SIGKILLs).
+# Same rule as DOTVIM_DIR: ignore a stale inherited PERSONAL_DIR.
+{ [ -n "$PERSONAL_DIR" ] && [ -d "$PERSONAL_DIR/bin" ]; } || PERSONAL_DIR="${BASE_PATH%/*}/personal"
 if [ -n "$PERSONAL_DIR" ] && [ -d "$PERSONAL_DIR/bin" ]; then
     update_files $PERSONAL_DIR/bin $HOME/.local/bin
 fi

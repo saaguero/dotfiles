@@ -159,7 +159,8 @@ fi
 
 echo
 echo -e "${BLUE}=== Checking vim configuration ===${NC}"
-DOTVIM_DIR="${DOTVIM_DIR:-$HOME/dotvim}"
+# Same rule as dotsync: ignore a stale inherited DOTVIM_DIR.
+[ -f "$DOTVIM_DIR/.vimrc" ] || DOTVIM_DIR="${BASE_PATH%/*}/dotvim"
 if [ -f "$DOTVIM_DIR/.vimrc" ]; then
     compare_file "$DOTVIM_DIR/.vimrc" "$HOME/.vimrc" "Vim configuration"
 else
@@ -176,6 +177,8 @@ fi
 
 echo
 echo -e "${BLUE}=== Checking personal files ===${NC}"
+# Same rule as DOTVIM_DIR: ignore a stale inherited PERSONAL_DIR.
+{ [ -n "$PERSONAL_DIR" ] && [ -d "$PERSONAL_DIR/bin" ]; } || PERSONAL_DIR="${BASE_PATH%/*}/personal"
 if [ -n "$PERSONAL_DIR" ] && [ -d "$PERSONAL_DIR/bin" ]; then
     while IFS= read -r repo_file; do
         is_git_ignored "$PERSONAL_DIR" "$repo_file" && continue

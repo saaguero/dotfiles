@@ -23,9 +23,8 @@ search_dirs=(
     "$HOME/Library/CloudStorage/Dropbox:1"
     "$HOME/temp:1"
     "$HOME/temp/investigation:1"
-    "$HOME/personal:1"
     "$HOME/projects:1"
-    "$HOME/tries:1"
+    "$HOME/projects/tries:1"
     "$HOME/Documents/zotero:2"
     "$HOME/Documents/vault:2"
 )
@@ -37,14 +36,14 @@ study_dirs=(
 )
 
 # tries roots for --try: honor $TRY_PATHS (colon-separated) then $TRY_PATH,
-# defaulting to ~/tries. tmux popups run non-login shells (no ~/.exports) and
+# defaulting to ~/projects/tries. tmux popups run non-login shells (no ~/.exports) and
 # update-environment may have removed TRY_PATHS from the session env, so pull
 # it from ~/.exports in an isolated subshell (avoids leaking its PATH/function
 # side effects into this script).
 if [[ -z "${TRY_PATHS:-}" && -z "${TRY_PATH:-}" && -r "$HOME/.exports" ]]; then
     TRY_PATHS=$(. "$HOME/.exports" >/dev/null 2>&1; printf '%s' "${TRY_PATHS:-}")
 fi
-IFS=: read -ra try_roots <<< "${TRY_PATHS:-${TRY_PATH:-$HOME/tries}}"
+IFS=: read -ra try_roots <<< "${TRY_PATHS:-${TRY_PATH:-$HOME/projects/tries}}"
 
 # emit the dirs for a list of "path:depth" entries (ignores hidden files/folders)
 emit() {

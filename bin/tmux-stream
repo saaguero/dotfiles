@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# New stream: a tmux session named after the stream, rooted at a hub folder,
+# with cc (claude-yolo) started in its first window. If the session already
+# exists, just switch to it.
+#
+# Hubs:
+#   main      ~/work when it exists, otherwise ~/projects (Ghostty Cmd+O)
+#   projects  ~/projects                                  (Ghostty Cmd+Shift+O)
+#   work      ~/work
+#
+# Usage: tmux-stream HUB NAME [--no-switch]   (--no-switch: create only, for tests)
+
+case ${1:-} in
+    main)     if [[ -d $HOME/work ]]; then root=$HOME/work; else root=$HOME/projects; fi ;;
+    projects) root=$HOME/projects ;;
+    work)     root=$HOME/work ;;
+    *)        echo "tmux-stream: unknown hub '${1:-}' (main|projects|work)" >&2; exit 2 ;;
+esac
+
+if [[ ! -d $root ]]; then
+    tmux display-message "tmux-stream: $root does not exist"
+    exit 1
+fi
+
+# same sanitizing as tmux-sessionizer (tmux rejects . and : in session names)
+name="${2//[ .:]/_}"
+[[ -n $name ]] || exit 0
+
+if ! tmux has-session -t "=$name" 2>/dev/null; then
+    # A login shell first, then cc typed into it: when Claude exits, the
+    # window keeps its shell instead of closing the session.
+    pane=$(tmux new-session -d -s "$name" -c "$root" -P -F '#{pane_id}')
+    tmux send-keys -t "$pane" cc Enter
+fi
+
+[[ ${3:-} == --no-switch ]] || tmux switch-client -t "=$name"

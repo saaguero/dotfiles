@@ -181,7 +181,6 @@ ccd() {
   [ ${#roots[@]} -eq 0 ] && roots=(
     "$HOME/Documents/zotero/ucalp-filosofia"
     "$HOME/projects"
-    "$HOME/personal"
   )
   # keep only roots that actually exist (find errors on missing paths otherwise)
   local r existing=()
@@ -236,11 +235,11 @@ gw() {
 }
 
 # Lazy-loaded: the real init runs on first use. Respects
-# $TRY_PATHS (colon-separated) then $TRY_PATH at runtime, defaulting to ~/tries.
+# $TRY_PATHS (colon-separated) then $TRY_PATH at runtime, defaulting to ~/projects/tries.
 if [ -f "$HOME/projects/try/try.rb" ]; then
     try() {
         unset -f try
-        eval "$(SHELL=/bin/bash /usr/bin/env ruby "$HOME/projects/try/try.rb" --path "$HOME/tries" init)"
+        eval "$(SHELL=/bin/bash /usr/bin/env ruby "$HOME/projects/try/try.rb" --path "$HOME/projects/tries" init)"
         try "$@"
     }
 fi
