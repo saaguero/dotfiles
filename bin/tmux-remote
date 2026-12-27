@@ -33,34 +33,36 @@ probe() {
     esac > /dev/null 2>&1
 }
 
-# Print "name <TAB> state <TAB> user@address" using the first address that answers.
+# Print "name  state  user@address" using the first address that answers.
 resolve() {
     local name=$1 user=$2 addr
     shift 2
     for addr in "$@"; do
         if probe "$addr"; then
-            printf '%s\tup\t%s@%s\n' "$name" "$user" "$addr"
+            printf '%-18s %-5s %s@%s\n' "$name" up "$user" "$addr"
             return
         fi
     done
-    printf '%s\tdown\t%s@%s\n' "$name" "$user" "$1"
+    printf '%-18s %-5s %s@%s\n' "$name" down "$user" "$1"
 }
 
-# Probe every machine in parallel (skipping this one) so the list shows up fast.
+# Probe every machine in parallel (skipping this one) and stream the results
+# straight into fzf: the picker opens at once, a machine that is up shows within
+# a fraction of a second, and the ones that are down trickle in below as their
+# probes time out. Each result is a single short write, so lines never interleave.
 self=$(uname -n)
 self=${self%%.*}
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-n=0
-while read -r name user addrs; do
-    [[ -z $name || $name == \#* || $name == "$self" ]] && continue
-    n=$((n + 1))
-    # shellcheck disable=SC2086  # addrs is a space-separated list on purpose
-    resolve "$name" "$user" $addrs > "$tmp/$(printf '%03d' "$n")" &
-done < "$hosts_file"
-wait
+probe_all() {
+    local name user addrs
+    while read -r name user addrs; do
+        [[ -z $name || $name == \#* || $name == "$self" ]] && continue
+        # shellcheck disable=SC2086  # addrs is a space-separated list on purpose
+        resolve "$name" "$user" $addrs &
+    done < "$hosts_file"
+    wait
+}
 
-selected=$(cat "$tmp"/* 2> /dev/null | column -t -s $'\t' | fzf --prompt 'remote> ' --header 'Enter: open an SSH window')
+selected=$(probe_all | fzf --prompt 'remote> ' --header 'Enter: open an SSH window')
 [[ -z $selected ]] && exit 0
 
 read -r name state target <<< "$selected"
