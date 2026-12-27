@@ -12,6 +12,8 @@
   - `~/dotfiles/pacman-init` to install the packages.
   - On Omarchy, after `dotsync`: `~/dotfiles/omarchy-init` to set the preferences Omarchy keeps as
     local state (Ghostty as default terminal, floating windows, hidden dock, no screensaver).
+  - On an Omarchy machine used as a remote box: `~/dotfiles/omarchy-server-init` (never suspend,
+    passwordless power off for `pc off`).
 - Copy the dotfiles and configs with `~/dotfiles/dotsync`.
 
 On any change, you need to re-run `dotsync` to apply the changes.

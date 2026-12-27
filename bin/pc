@@ -1,16 +1,29 @@
 #!/usr/bin/env bash
-# pc — power the LLM server (RTX 3090) on/off by controlling its Tuya smart plug.
+# pc — power the machines of the home fleet on/off. The LLM server (RTX 3090,
+# omarchy-desktop) hangs off a Tuya smart plug; the notebooks are plain SSH.
 #
 #   pc on             Power the plug and wait for SSH. The BIOS ("AC BACK" = Memory)
 #                     boots it when AC returns if it was "on" when cut; if the draw
 #                     stays at standby, cycles the plug (45s off) and retries once.
-#   pc off            Clean remote `systemctl halt`, wait for the halt, then cut the plug
-#                     (halt, not poweroff, so the BIOS remembers "on"; see cmd_off).
-#   pc status         Plug state + whether the server answers over SSH.
+#   pc off            Power off EVERY machine of the fleet except the one this runs on
+#                     (the Mac is not in the fleet list, so it is never touched).
+#   pc off <name>...  Power off only those (full name or its last part: "intel",
+#                     "laptop", "desktop"). Add --dry-run to only print the plan.
+#                     Notebooks: `systemctl poweroff` over SSH. Server: clean
+#                     `systemctl halt`, wait for the halt, then cut the plug (halt, not
+#                     poweroff, so the BIOS remembers "on"; see off_server).
+#   pc status         Plug state + which machines answer over SSH.
 #   pc watts          Current power draw in W (~0 standby, 40-160 running).
 #   pc toggle         Flip the plug directly (off->on / on->off), no server logic.
 #   pc adapter on     Turn the plug on directly (no boot wait).
 #   pc adapter off    Turn the plug off directly (no poweroff).
+#
+# `pc on` only knows the server: the notebooks have no plug and cannot be woken
+# over Wi-Fi, so they are powered on with their button.
+#
+# The machine list is NOT in the dotfiles (this repo is public): it is read from the
+# private "fleet" repo cloned next to this checkout (<parent>/fleet/hosts), the same
+# file tmux-remote uses. Without that file `pc off` only handles the server.
 #
 # Plug credentials (local key is SECRET) live in ~/.config/llm-plug.env
 # (chmod 600, NOT versioned). The tinytuya venv lives in ~/.local/share/llm-plug.
@@ -143,8 +156,15 @@ wait_halt_draw(){ local end=$((SECONDS + 45)) w prev=""; while ((SECONDS < end))
   [ -n "$prev" ] && awk -v w="$w" -v p="$prev" 'BEGIN{d=w-p; if(d<0)d=-d; exit !(w >= 65 && p >= 65 && d < 3)}' && return 0
   prev=$w; sleep 2; done; return 1; }
 
-cmd_off() {
+off_server() {
   if ssh_up; then
+    # Hand monitors and mouse back to the Mac first: only the desktop can switch
+    # the vertical Samsung (the Mac cannot reach it over HDMI), so once it is off
+    # that monitor stays stuck on a dead input.
+    if command -v desk >/dev/null 2>&1; then
+      echo "→ Moving monitors and mouse to the Mac (desk mac)..."
+      desk mac || echo "  (desk mac failed; switch the monitor inputs by hand)"
+    fi
     echo "→ Remote halt (clean shutdown, board stays powered)..."
     ssh-santi-linux 'sudo -n systemctl halt' || true   # the SSH session drops as the system goes down
     echo "→ Waiting for the network to go down..."
@@ -160,10 +180,144 @@ cmd_off() {
   echo "✓ Server off and unpowered."
 }
 
+# --- fleet (machines listed in the private fleet repo) -----------------------
+# The machine behind the smart plug; every other one is a plain SSH poweroff.
+PLUG_MACHINE="${PC_PLUG_MACHINE:-omarchy-desktop}"
+
+fleet_hosts_file() {
+  # $DOTFILES can be stale (a long-lived tmux server keeps the value it started
+  # with): trust it only if it points at a real checkout.
+  local dir=${DOTFILES:-}
+  [ -d "$dir/dot" ] || dir=$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/dotfiles/path" 2>/dev/null)
+  echo "${FLEET_HOSTS:-${dir%/*}/fleet/hosts}"
+}
+
+# "name user addresses..." lines of the list, without comments or blanks.
+fleet_lines() { grep -v -E '^[[:space:]]*(#|$)' "$(fleet_hosts_file)" 2>/dev/null; }
+fleet_names() { fleet_lines | awk '{print $1}'; }
+
+# Full machine name for a full name or its last part ("intel" -> omarchy-intel).
+fleet_match() {
+  local n
+  for n in $(fleet_names); do
+    if [ "$n" = "$1" ] || [ "${n##*-}" = "$1" ]; then echo "$n"; return 0; fi
+  done
+  return 1
+}
+
+# True when something accepts connections on port 22 of the given address.
+port_open() {
+  case "$(uname)" in
+    Darwin) nc -z -G2 -w2 "$1" 22 ;;
+    *) timeout 2 bash -c "exec 3<>/dev/tcp/$1/22" ;;
+  esac >/dev/null 2>&1
+}
+
+# Print "user@address" for the first address of the machine that answers.
+fleet_target() {
+  local name user addrs addr
+  while read -r name user addrs; do
+    [ "$name" = "$1" ] || continue
+    for addr in $addrs; do
+      if port_open "$addr"; then echo "$user@$addr"; return 0; fi
+    done
+  done < <(fleet_lines)
+  return 1
+}
+
+this_machine() { local h; h=$(uname -n); echo "${h%%.*}"; }
+
+# Plain `systemctl poweroff` over SSH. Needs a passwordless sudo rule for it on
+# the machine (/etc/sudoers.d/santi-power on the notebooks).
+off_remote() {  # $1 = machine name, $2 = 1 for a dry run
+  local target out end
+  target=$(fleet_target "$1") || { echo "- $1: not answering over SSH; already down."; return 0; }
+  if [ "$2" = 1 ]; then echo "- $1: would power off ($target)"; return 0; fi
+  echo "→ $1: powering off ($target)..."
+  out=$(ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR "$target" 'sudo -n systemctl poweroff' 2>&1)
+  case "$out" in
+    *"password is required"*|*"not allowed"*)
+      echo "✗ $1: sudo asked for a password; install the passwordless poweroff rule there." >&2; return 1 ;;
+  esac
+  end=$((SECONDS + 60))
+  while ((SECONDS < end)); do
+    port_open "${target#*@}" || { echo "✓ $1 is off."; return 0; }
+    sleep 2
+  done
+  echo "✗ $1: still answering over SSH after 60s." >&2; return 1
+}
+
+off_one() {  # $1 = machine name, $2 = 1 for a dry run
+  # The plug sequence needs the plug credentials; a machine without them falls back
+  # to a remote poweroff, which the server itself turns into halt + plug cut.
+  if [ "$1" = "$PLUG_MACHINE" ] && [ -f "$ENV_FILE" ]; then
+    if [ "$2" = 1 ]; then echo "- $1: would halt it and cut its smart plug"; return 0; fi
+    echo "→ $1:"; off_server
+  else
+    off_remote "$1" "$2"
+  fi
+}
+
+cmd_off() {
+  local dry=0 picked="" arg name self todo="" rc=0
+  for arg in "$@"; do
+    case "$arg" in
+      -n|--dry-run) dry=1 ;;
+      *) name=$(fleet_match "$arg") || die "unknown machine '$arg' (known: $(fleet_names | tr '\n' ' '))"
+         picked="$picked $name" ;;
+    esac
+  done
+  if [ -z "$(fleet_names)" ]; then
+    # No fleet list on this machine: behave as before, the server only.
+    [ -z "$picked" ] || die "machine list not found at $(fleet_hosts_file)"
+    [ "$dry" = 1 ] && { echo "- would halt the server and cut its smart plug"; return 0; }
+    off_server; return
+  fi
+  self=$(this_machine)
+  [ -n "$picked" ] || picked=$(fleet_names)
+  picked=$(echo $picked)   # one line, space separated
+  # Notebooks first, the plugged machine last (its sequence takes about a minute).
+  for name in $picked; do
+    if [ "$name" = "$self" ]; then echo "- $name: this machine, skipped."; continue; fi
+    [ "$name" = "$PLUG_MACHINE" ] || todo="$todo $name"
+  done
+  case " $picked " in *" $PLUG_MACHINE "*) [ "$PLUG_MACHINE" = "$self" ] || todo="$todo $PLUG_MACHINE" ;; esac
+  # Everything at once: each notebook powers off in the background while the
+  # plugged machine runs its (longer) sequence in the foreground.
+  local pids="" pid last=""
+  for name in $todo; do
+    if [ "$name" = "$PLUG_MACHINE" ]; then last=$name; continue; fi
+    off_one "$name" "$dry" & pids="$pids $!"
+  done
+  if [ -n "$last" ]; then off_one "$last" "$dry" || rc=1; fi
+  for pid in $pids; do wait "$pid" || rc=1; done
+  return $rc
+}
+
 cmd_status() {
-  echo -n "Plug: "; plug state || true
-  echo -n "Draw: "; plug watts 2>/dev/null | sed 's/$/ W/' || echo "?"
-  echo -n "SSH ($(llm-host)): "; ssh_up && echo "up ✓" || echo "no response ✗"
+  local name tmp n=0 f
+  tmp=$(mktemp -d)
+  # Plug readings and one SSH probe per machine all run in parallel; the output
+  # is printed in a fixed order once they are done.
+  if [ -f "$ENV_FILE" ]; then
+    { echo -n "Plug: "; plug state 2>&1 || true; } >"$tmp/00-plug" &
+    { echo -n "Draw: "; w=$(plug watts 2>/dev/null) && echo "$w W" || echo "?"; } >"$tmp/01-draw" &
+  fi
+  if [ -z "$(fleet_names)" ]; then
+    { echo -n "SSH ($(llm-host)): "; ssh_up && echo "up ✓" || echo "no response ✗"; } >"$tmp/10-ssh" &
+  else
+    for name in $(fleet_names); do
+      n=$((n + 1))
+      {
+        if [ "$name" = "$(this_machine)" ]; then echo "$name: this machine"
+        elif fleet_target "$name" >/dev/null; then echo "$name: up ✓"
+        else echo "$name: no response ✗"; fi
+      } >"$tmp/1$n-$name" &
+    done
+  fi
+  wait
+  for f in "$tmp"/*; do cat "$f"; done
+  rm -rf "$tmp"
 }
 
 # Direct plug control (no server poweroff/boot logic) --------------------------
@@ -186,10 +340,10 @@ cmd_toggle() {
 
 case "${1:-}" in
   on)      cmd_on ;;
-  off)     cmd_off ;;
+  off)     shift; cmd_off "$@" ;;
   status)  cmd_status ;;
   toggle)  cmd_toggle ;;
   watts)   plug watts ;;
   adapter) shift; cmd_adapter "${1:-}" ;;
-  *)       die "usage: pc on | off | status | watts | toggle | adapter <on|off>" ;;
+  *)       die "usage: pc on | off [machine...] [--dry-run] | status | watts | toggle | adapter <on|off>" ;;
 esac

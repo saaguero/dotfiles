@@ -47,3 +47,8 @@ with open(path, "w") as f:
 PY
 
 echo ">> Done"
+cat <<'NOTE'
+
+If this machine will be a remote box (reached over SSH, lid closed), run
+./omarchy-server-init next: no suspend, passwordless power off for `pc off`.
+NOTE

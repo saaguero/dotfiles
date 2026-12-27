@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Extra setup for an Omarchy machine that is used as a remote box (reached over
+# SSH, lid closed, powered on and off with `pc`). Run it after omarchy-init.
+# NOT for a notebook you carry around: it never suspends again. Safe to run again.
+#
+#   ./omarchy-server-init            apply
+#   ./omarchy-server-init --revert   undo
+set -euo pipefail
+
+[ "$EUID" -eq 0 ] || exec sudo "$0" "$@"
+user=${SUDO_USER:-$(logname)}
+
+logind_conf=/etc/systemd/logind.conf.d/90-fleet-no-suspend.conf
+sudoers_file=/etc/sudoers.d/fleet-power
+sleep_targets="sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target"
+
+if [ "${1:-}" = "--revert" ]; then
+    rm -f "$logind_conf" "$sudoers_file"
+    # shellcheck disable=SC2086  # word splitting wanted
+    systemctl unmask $sleep_targets
+    systemctl kill -s HUP systemd-logind
+    echo ">> Reverted: suspend works again, power off asks for the password"
+    exit 0
+fi
+
+echo ">> Never suspend (idle, lid closed, on AC or on battery)"
+# A suspended machine does not answer SSH, so `pc off` cannot shut it down and
+# it drains its battery where it sits.
+install -d /etc/systemd/logind.conf.d
+cat > "$logind_conf" <<'CONF'
+[Login]
+HandleLidSwitch=ignore
+HandleLidSwitchExternalPower=ignore
+HandleLidSwitchDocked=ignore
+HandleSuspendKey=ignore
+IdleAction=ignore
+CONF
+# shellcheck disable=SC2086  # word splitting wanted
+systemctl mask $sleep_targets > /dev/null 2>&1
+systemctl kill -s HUP systemd-logind
+
+echo ">> Power off and reboot without a password for $user (used by \`pc off\`)"
+tmp=$(mktemp)
+echo "$user ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot" > "$tmp"
+visudo -cf "$tmp" > /dev/null
+install -m 440 -o root -g root "$tmp" "$sudoers_file"
+rm -f "$tmp"
+
+echo ">> Done"
+cat <<'NOTE'
+
+Still by hand, because it asks for the disk passphrase: let the machine boot
+unattended (remote or scheduled power-on):
+
+    omarchy-setup-security-passwordless-login always
+NOTE
