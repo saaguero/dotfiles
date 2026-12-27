@@ -1,12 +1,28 @@
 #!/usr/bin/env bash
+# Installs the Homebrew packages for this Mac.
+#   ./brew-init        full list for the main Mac (~/.Brewfile, from dot/.Brewfile)
+#   ./brew-init node   short list for a remote node (mac/Brewfile-node)
+
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+
+case "${1:-}" in
+  "")   BREWFILE="$HOME/.Brewfile" ;;
+  node) BREWFILE="$DIR/mac/Brewfile-node" ;;
+  *)    echo "usage: brew-init [node]" >&2; exit 2 ;;
+esac
+
+if [ ! -f "$BREWFILE" ]; then
+  echo "brew-init: $BREWFILE not found (run ./dotsync first for the full list)." >&2
+  exit 1
+fi
 
 BREW_PREFIX=$(brew --prefix)
 
-# Script to install the packages defined in the .Brewfile
-brew bundle install --file $HOME/.Brewfile
+echo "Installing packages from $BREWFILE"
+brew bundle install --file "$BREWFILE"
 
 # quick fixes
-ln -s "${BREW_PREFIX}/bin/gsha256sum" "${BREW_PREFIX}/bin/sha256sum"
+[ -e "${BREW_PREFIX}/bin/sha256sum" ] || ln -s "${BREW_PREFIX}/bin/gsha256sum" "${BREW_PREFIX}/bin/sha256sum"
 
 # Switch to using brew-installed bash as default shell
 if ! fgrep -q "${BREW_PREFIX}/bin/bash" /etc/shells; then

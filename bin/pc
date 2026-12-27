@@ -6,10 +6,12 @@
 #                     boots it when AC returns if it was "on" when cut; if the draw
 #                     stays at standby, cycles the plug (45s off) and retries once.
 #   pc off            Power off EVERY machine of the fleet except the one this runs on
-#                     (the Mac is not in the fleet list, so it is never touched).
+#                     and the ones listed in the fleet repo's "always-on" file (those
+#                     only go down when named: `pc off m1`).
 #   pc off <name>...  Power off only those (full name or its last part: "intel",
 #                     "laptop", "desktop"). Add --dry-run to only print the plan.
-#                     Notebooks: `systemctl poweroff` over SSH. Server: clean
+#                     Notebooks: `systemctl poweroff` over SSH (a Mac: `shutdown -h
+#                     now`). Server: clean
 #                     `systemctl halt`, wait for the halt, then cut the plug (halt, not
 #                     poweroff, so the BIOS remembers "on"; see off_server).
 #   pc status         Plug state + which machines answer over SSH.
@@ -25,6 +27,9 @@
 # private "fleet" repo cloned next to this checkout (<parent>/fleet/hosts), the same
 # file tmux-remote uses. Without that file `pc off` only handles the server.
 #
+# Output: several machines are handled at once, so every progress line reads
+# "HH:MM:SS [machine] message".
+#
 # Plug credentials (local key is SECRET) live in ~/.config/llm-plug.env
 # (chmod 600, NOT versioned). The tinytuya venv lives in ~/.local/share/llm-plug.
 set -uo pipefail
@@ -39,6 +44,21 @@ ENV_FILE="${LLM_PLUG_ENV:-$HOME/.config/llm-plug.env}"
 VENV_PY="$HOME/.local/share/llm-plug/venv/bin/python"
 
 die() { echo "pc: $*" >&2; exit 1; }
+
+# Progress lines: "HH:MM:SS [machine] message". LOG_TAG is the machine a line is
+# about; background jobs are subshells, so each one keeps its own tag. LOG_WIDTH
+# pads the tag so the messages line up (set by log_setup).
+LOG_TAG="pc"
+LOG_WIDTH=0
+say()    { printf '%s %-*s %s\n' "$(date +%H:%M:%S)" "$LOG_WIDTH" "[$LOG_TAG]" "$*"; }
+warn()   { say "$@" >&2; }
+# Prefix the output of another command (e.g. `desk mac`) the same way.
+tagged() { local line; while IFS= read -r line; do say "  $line"; done; }
+log_setup() {  # $@ = the machine names that may show up as tags
+  local n
+  for n in "$@"; do [ $((${#n} + 2)) -gt "$LOG_WIDTH" ] && LOG_WIDTH=$((${#n} + 2)); done
+  return 0
+}
 
 # Create the venv + install tinytuya on first use (no manual dependency install).
 ensure_venv() {
@@ -119,24 +139,25 @@ wait_booting(){ local end=$((SECONDS + 25)) w; while ((SECONDS < end)); do sleep
 # (2026-11-30), 45s worked. So a plug that is already on, or was cut only a few
 # seconds ago, does not boot the PC. Detect that by power draw and cycle.
 cycle_off() {
-  echo "→ PC is not booting; cutting power for 45s so the BIOS sees an AC loss..."
+  say "not booting; cutting power for 45s so the BIOS sees an AC loss..."
   plug off >/dev/null || die "could not turn the plug off"
   sleep 45
 }
 
 cmd_on() {
-  if ssh_up; then echo "✓ Server already up."; return 0; fi
+  LOG_TAG=$PLUG_MACHINE; log_setup "$PLUG_MACHINE"
+  if ssh_up; then say "✓ already up."; return 0; fi
   local st try; st=$(plug state) || die "could not read the plug state"
   [ "$st" = "on" ] && cycle_off
   for try in 1 2; do
-    echo "→ Powering the plug on..."; plug on >/dev/null || die "could not turn the plug on"
-    echo "→ Checking that the PC starts drawing power..."
+    say "powering the plug on..."; plug on >/dev/null || die "could not turn the plug on"
+    say "checking that it starts drawing power..."
     wait_booting && break
     [ "$try" = 2 ] && die "PC still in standby after two power cycles; check the PSU switch / BIOS AC-back setting"
     cycle_off
   done
-  echo "→ Booting; waiting for SSH on the server..."
-  wait_ssh && { echo "✓ Server up."; return 0; }
+  say "booting; waiting for SSH..."
+  wait_ssh && { say "✓ up."; return 0; }
   die "drawing power but no SSH after 3 min; check the screen (GRUB / boot issue?)"
 }
 
@@ -162,22 +183,22 @@ off_server() {
     # the vertical Samsung (the Mac cannot reach it over HDMI), so once it is off
     # that monitor stays stuck on a dead input.
     if command -v desk >/dev/null 2>&1; then
-      echo "→ Moving monitors and mouse to the Mac (desk mac)..."
-      desk mac || echo "  (desk mac failed; switch the monitor inputs by hand)"
+      say "moving monitors and mouse to the Mac (desk mac)..."
+      desk mac 2>&1 | tagged || say "  (desk mac failed; switch the monitor inputs by hand)"
     fi
-    echo "→ Remote halt (clean shutdown, board stays powered)..."
+    say "remote halt (clean shutdown, board stays powered)..."
     ssh-santi-linux 'sudo -n systemctl halt' || true   # the SSH session drops as the system goes down
-    echo "→ Waiting for the network to go down..."
-    wait_nonet || echo "  (still answering ping after 90s; cutting power anyway)"
-    echo "→ Waiting for the halt to complete..."
+    say "waiting for the network to go down..."
+    wait_nonet || say "  (still answering ping after 90s; cutting power anyway)"
+    say "waiting for the halt to complete..."
     sleep 12   # measured: the halt lands ~5s after the network drops; keep a wide margin
-    wait_halt_draw || echo "  (no halt signature after 45s; cutting anyway)"
+    wait_halt_draw || say "  (no halt signature after 45s; cutting anyway)"
     sleep 5   # margin after the halt signature
   else
-    echo "→ Server not answering over SSH; already down."
+    say "not answering over SSH; already down."
   fi
-  echo "→ Cutting the plug power..."; plug off >/dev/null || die "could not turn the plug off"
-  echo "✓ Server off and unpowered."
+  say "cutting the plug power..."; plug off >/dev/null || die "could not turn the plug off"
+  say "✓ off and unpowered."
 }
 
 # --- fleet (machines listed in the private fleet repo) -----------------------
@@ -195,6 +216,10 @@ fleet_hosts_file() {
 # "name user addresses..." lines of the list, without comments or blanks.
 fleet_lines() { grep -v -E '^[[:space:]]*(#|$)' "$(fleet_hosts_file)" 2>/dev/null; }
 fleet_names() { fleet_lines | awk '{print $1}'; }
+
+# Machines that a bare `pc off` leaves running (one name per line in the file
+# "always-on" next to the hosts list). Naming one still powers it off.
+fleet_keep_on() { grep -v -E '^[[:space:]]*(#|$)' "$(dirname "$(fleet_hosts_file)")/always-on" 2>/dev/null | awk '{print $1}'; }
 
 # Full machine name for a full name or its last part ("intel" -> omarchy-intel).
 fleet_match() {
@@ -227,32 +252,35 @@ fleet_target() {
 
 this_machine() { local h; h=$(uname -n); echo "${h%%.*}"; }
 
-# Plain `systemctl poweroff` over SSH. Needs a passwordless sudo rule for it on
-# the machine (/etc/sudoers.d/santi-power on the notebooks).
+# Plain power off over SSH: `systemctl poweroff` on Linux, `shutdown -h now` on a
+# Mac. Needs a passwordless sudo rule for that command on the machine
+# (/etc/sudoers.d/fleet-power).
+REMOTE_OFF='if [ "$(uname)" = Darwin ]; then sudo -n /sbin/shutdown -h now; else sudo -n systemctl poweroff; fi'
 off_remote() {  # $1 = machine name, $2 = 1 for a dry run
   local target out end
-  target=$(fleet_target "$1") || { echo "- $1: not answering over SSH; already down."; return 0; }
-  if [ "$2" = 1 ]; then echo "- $1: would power off ($target)"; return 0; fi
-  echo "→ $1: powering off ($target)..."
-  out=$(ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR "$target" 'sudo -n systemctl poweroff' 2>&1)
+  target=$(fleet_target "$1") || { say "not answering over SSH; already down."; return 0; }
+  if [ "$2" = 1 ]; then say "would power off ($target)"; return 0; fi
+  say "powering off ($target)..."
+  out=$(ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR "$target" "$REMOTE_OFF" 2>&1)
   case "$out" in
     *"password is required"*|*"not allowed"*)
-      echo "✗ $1: sudo asked for a password; install the passwordless poweroff rule there." >&2; return 1 ;;
+      warn "✗ sudo asked for a password; install the passwordless poweroff rule there."; return 1 ;;
   esac
   end=$((SECONDS + 60))
   while ((SECONDS < end)); do
-    port_open "${target#*@}" || { echo "✓ $1 is off."; return 0; }
+    port_open "${target#*@}" || { say "✓ off."; return 0; }
     sleep 2
   done
-  echo "✗ $1: still answering over SSH after 60s." >&2; return 1
+  warn "✗ still answering over SSH after 60s."; return 1
 }
 
 off_one() {  # $1 = machine name, $2 = 1 for a dry run
   # The plug sequence needs the plug credentials; a machine without them falls back
   # to a remote poweroff, which the server itself turns into halt + plug cut.
+  LOG_TAG=$1
   if [ "$1" = "$PLUG_MACHINE" ] && [ -f "$ENV_FILE" ]; then
-    if [ "$2" = 1 ]; then echo "- $1: would halt it and cut its smart plug"; return 0; fi
-    echo "→ $1:"; off_server
+    if [ "$2" = 1 ]; then say "would halt it and cut its smart plug"; return 0; fi
+    off_server
   else
     off_remote "$1" "$2"
   fi
@@ -270,18 +298,25 @@ cmd_off() {
   if [ -z "$(fleet_names)" ]; then
     # No fleet list on this machine: behave as before, the server only.
     [ -z "$picked" ] || die "machine list not found at $(fleet_hosts_file)"
-    [ "$dry" = 1 ] && { echo "- would halt the server and cut its smart plug"; return 0; }
+    LOG_TAG=server
+    [ "$dry" = 1 ] && { say "would halt it and cut its smart plug"; return 0; }
     off_server; return
   fi
   self=$(this_machine)
-  [ -n "$picked" ] || picked=$(fleet_names)
+  # A bare `pc off` leaves the always-on machines running; naming one overrides it.
+  local keep=""
+  [ -n "$picked" ] || { picked=$(fleet_names); keep=" $(fleet_keep_on | tr '\n' ' ') "; }
   picked=$(echo $picked)   # one line, space separated
+  log_setup $picked
   # Notebooks first, the plugged machine last (its sequence takes about a minute).
   for name in $picked; do
-    if [ "$name" = "$self" ]; then echo "- $name: this machine, skipped."; continue; fi
+    if [ "$name" = "$self" ]; then LOG_TAG=$name say "this machine, skipped."; continue; fi
+    case "$keep" in *" $name "*) LOG_TAG=$name say "always on, skipped (name it to power it off)."; continue ;; esac
     [ "$name" = "$PLUG_MACHINE" ] || todo="$todo $name"
   done
-  case " $picked " in *" $PLUG_MACHINE "*) [ "$PLUG_MACHINE" = "$self" ] || todo="$todo $PLUG_MACHINE" ;; esac
+  case " $picked " in *" $PLUG_MACHINE "*)
+    case "$keep" in *" $PLUG_MACHINE "*) ;; *) [ "$PLUG_MACHINE" = "$self" ] || todo="$todo $PLUG_MACHINE" ;; esac ;;
+  esac
   # Everything at once: each notebook powers off in the background while the
   # plugged machine runs its (longer) sequence in the foreground.
   local pids="" pid last=""
@@ -322,19 +357,21 @@ cmd_status() {
 
 # Direct plug control (no server poweroff/boot logic) --------------------------
 cmd_adapter() {  # $1 = on|off
+  LOG_TAG=plug
   case "${1:-}" in
-    on)  echo "→ Adapter ON...";  plug on  >/dev/null || die "could not turn the plug on"; echo "✓ Adapter is ON." ;;
-    off) echo "→ Adapter OFF..."; plug off >/dev/null || die "could not turn the plug off"; echo "✓ Adapter is OFF." ;;
+    on)  say "turning ON...";  plug on  >/dev/null || die "could not turn the plug on"; say "✓ ON." ;;
+    off) say "turning OFF..."; plug off >/dev/null || die "could not turn the plug off"; say "✓ OFF." ;;
     *)   die "usage: pc adapter on | off" ;;
   esac
 }
 
 cmd_toggle() {
   local st; st=$(plug state) || die "could not read adapter state"
+  LOG_TAG=plug
   if [ "$st" = "on" ]; then
-    echo "→ Adapter is ON → turning OFF..."; plug off >/dev/null || die "could not turn the plug off"; echo "✓ Adapter is OFF."
+    say "is ON, turning OFF..."; plug off >/dev/null || die "could not turn the plug off"; say "✓ OFF."
   else
-    echo "→ Adapter is OFF → turning ON..."; plug on >/dev/null || die "could not turn the plug on"; echo "✓ Adapter is ON."
+    say "is OFF, turning ON..."; plug on >/dev/null || die "could not turn the plug on"; say "✓ ON."
   fi
 }
 

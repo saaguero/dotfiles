@@ -7,6 +7,8 @@
 - Run `~/dotfiles/init` to clone the external repos (e.g. [dotvim](https://github.com/saaguero/dotvim) into `~/dotvim`).
 - If you are using Mac:
   - `~/dotfiles/brew-init` to install the packages.
+    On a Mac used as a remote node, `~/dotfiles/brew-init node` installs the short list in
+    `mac/Brewfile-node` instead (no desktop apps).
   - `~/dotfiles/macos-init` to set up the macOS defaults.
 - If you are using Arch Linux / Omarchy:
   - `~/dotfiles/pacman-init` to install the packages.

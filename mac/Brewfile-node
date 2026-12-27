@@ -1,0 +1,44 @@
+# Short package list for a Mac that works as a remote node of the fleet
+# (reached over SSH, no desktop apps). The full list for the main Mac is
+# dot/.Brewfile. Install with `./brew-init node`.
+# Keep it close to linux/Pacfile: same tools on every remote box.
+
+# Shell and terminal
+brew "bash"
+brew "bash-completion@2"
+brew "coreutils"      # GNU tools the scripts in bin/ expect (gsha256sum, gdate...)
+brew "findutils"
+brew "moreutils"
+brew "fzf"
+brew "ripgrep"
+brew "fd"
+brew "jq"
+brew "tree"
+brew "tmux"
+brew "watch"
+brew "wget"
+
+# Editor: macvim provides a `vim` built with clipboard support
+brew "macvim"
+
+# Git
+brew "git"
+brew "git-delta"
+brew "gitleaks"
+brew "lazygit"
+brew "gh"
+
+# Files
+brew "yazi"
+brew "rsync"
+
+# Containers without Docker Desktop. Start at login with
+# `brew services start colima`.
+brew "colima"
+brew "docker"
+brew "docker-compose"
+
+# Tailscale as a system daemon, so the node joins the tailnet at boot with
+# nobody logged in (the App Store app needs an open session). After install:
+# `sudo brew services start tailscale`, then `sudo tailscale up`.
+brew "tailscale"
