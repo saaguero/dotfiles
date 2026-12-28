@@ -72,8 +72,12 @@ if [[ $state != up ]]; then
     exit 1
 fi
 
+# One known_hosts entry per machine, whatever address it is reached by (tailnet
+# name or LAN IP), and no prompt the first time. A changed key is still refused.
+ssh_opts="-o HostKeyAlias=$name -o StrictHostKeyChecking=accept-new"
+
 if [[ -n $TMUX ]]; then
-    tmux new-window -n "$name" "ssh $target"
+    tmux new-window -n "$name" "ssh $ssh_opts $target"
 else
-    exec ssh "$target"
+    exec ssh $ssh_opts "$target"
 fi

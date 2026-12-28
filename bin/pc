@@ -9,13 +9,14 @@
 #                     and the ones listed in the fleet repo's "always-on" file (those
 #                     only go down when named: `pc off m1`).
 #   pc off <name>...  Power off only those (full name or its last part: "intel",
-#                     "laptop", "desktop"). Add --dry-run to only print the plan.
+#                     "hp", "desktop"). Add --dry-run to only print the plan.
 #                     Notebooks: `systemctl poweroff` over SSH (a Mac: `shutdown -h
 #                     now`). Server: clean
 #                     `systemctl halt`, wait for the halt, then cut the plug (halt, not
 #                     poweroff, so the BIOS remembers "on"; see off_server).
 #   pc status         Plug state + which machines answer over SSH.
 #   pc watts          Current power draw in W (~0 standby, 40-160 running).
+#                     Scripts that need the bare number: `pc watts --raw`.
 #   pc toggle         Flip the plug directly (off->on / on->off), no server logic.
 #   pc adapter on     Turn the plug on directly (no boot wait).
 #   pc adapter off    Turn the plug off directly (no poweroff).
@@ -43,8 +44,6 @@ set -uo pipefail
 ENV_FILE="${LLM_PLUG_ENV:-$HOME/.config/llm-plug.env}"
 VENV_PY="$HOME/.local/share/llm-plug/venv/bin/python"
 
-die() { echo "pc: $*" >&2; exit 1; }
-
 # Progress lines: "HH:MM:SS [machine] message". LOG_TAG is the machine a line is
 # about; background jobs are subshells, so each one keeps its own tag. LOG_WIDTH
 # pads the tag so the messages line up (set by log_setup).
@@ -60,10 +59,12 @@ log_setup() {  # $@ = the machine names that may show up as tags
   return 0
 }
 
+die() { say "✗ $*" >&2; exit 1; }
+
 # Create the venv + install tinytuya on first use (no manual dependency install).
 ensure_venv() {
   if [ -x "$VENV_PY" ] && "$VENV_PY" -c 'import tinytuya' 2>/dev/null; then return; fi
-  echo "→ Setting up environment (venv + tinytuya, first run only)..." >&2
+  warn "setting up environment (venv + tinytuya, first run only)..."
   command -v python3 >/dev/null || die "python3 is required in PATH"
   python3 -m venv "$HOME/.local/share/llm-plug/venv"
   "$VENV_PY" -m pip install --quiet --upgrade pip
@@ -261,7 +262,7 @@ off_remote() {  # $1 = machine name, $2 = 1 for a dry run
   target=$(fleet_target "$1") || { say "not answering over SSH; already down."; return 0; }
   if [ "$2" = 1 ]; then say "would power off ($target)"; return 0; fi
   say "powering off ($target)..."
-  out=$(ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR "$target" "$REMOTE_OFF" 2>&1)
+  out=$(ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR -o "HostKeyAlias=$1" -o StrictHostKeyChecking=accept-new "$target" "$REMOTE_OFF" 2>&1)
   case "$out" in
     *"password is required"*|*"not allowed"*)
       warn "✗ sudo asked for a password; install the passwordless poweroff rule there."; return 1 ;;
@@ -330,23 +331,30 @@ cmd_off() {
 }
 
 cmd_status() {
-  local name tmp n=0 f
+  local name tmp n=0 f keep
   tmp=$(mktemp -d)
-  # Plug readings and one SSH probe per machine all run in parallel; the output
-  # is printed in a fixed order once they are done.
+  keep=" $(fleet_keep_on | tr '\n' ' ') "
+  log_setup plug $(fleet_names)
+  # Plug readings and one SSH probe per machine all run in parallel; the lines are
+  # printed in a fixed order once they are done.
   if [ -f "$ENV_FILE" ]; then
-    { echo -n "Plug: "; plug state 2>&1 || true; } >"$tmp/00-plug" &
-    { echo -n "Draw: "; w=$(plug watts 2>/dev/null) && echo "$w W" || echo "?"; } >"$tmp/01-draw" &
+    {
+      LOG_TAG=plug
+      st=$(plug state 2>/dev/null) || st="unreachable"
+      w=$(plug watts 2>/dev/null) && say "$st, drawing $w W ($PLUG_MACHINE)" || say "$st"
+    } >"$tmp/00-plug" &
   fi
   if [ -z "$(fleet_names)" ]; then
-    { echo -n "SSH ($(llm-host)): "; ssh_up && echo "up ✓" || echo "no response ✗"; } >"$tmp/10-ssh" &
+    { LOG_TAG=server; ssh_up && say "up ✓ ($(llm-host))" || say "no response ✗ ($(llm-host))"; } >"$tmp/10-ssh" &
   else
     for name in $(fleet_names); do
       n=$((n + 1))
       {
-        if [ "$name" = "$(this_machine)" ]; then echo "$name: this machine"
-        elif fleet_target "$name" >/dev/null; then echo "$name: up ✓"
-        else echo "$name: no response ✗"; fi
+        LOG_TAG=$name; note=""
+        case "$keep" in *" $name "*) note=" (always on)" ;; esac
+        if [ "$name" = "$(this_machine)" ]; then say "this machine$note"
+        elif fleet_target "$name" >/dev/null; then say "up ✓$note"
+        else say "no response ✗$note"; fi
       } >"$tmp/1$n-$name" &
     done
   fi
@@ -354,6 +362,8 @@ cmd_status() {
   for f in "$tmp"/*; do cat "$f"; done
   rm -rf "$tmp"
 }
+
+cmd_watts() { local w; LOG_TAG=plug; w=$(plug watts) || exit 1; say "$w W ($PLUG_MACHINE)"; }
 
 # Direct plug control (no server poweroff/boot logic) --------------------------
 cmd_adapter() {  # $1 = on|off
@@ -380,7 +390,7 @@ case "${1:-}" in
   off)     shift; cmd_off "$@" ;;
   status)  cmd_status ;;
   toggle)  cmd_toggle ;;
-  watts)   plug watts ;;
+  watts)   if [ "${2:-}" = "--raw" ]; then plug watts; else cmd_watts; fi ;;
   adapter) shift; cmd_adapter "${1:-}" ;;
   *)       die "usage: pc on | off [machine...] [--dry-run] | status | watts | toggle | adapter <on|off>" ;;
 esac

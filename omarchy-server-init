@@ -14,12 +14,30 @@ logind_conf=/etc/systemd/logind.conf.d/90-fleet-no-suspend.conf
 sudoers_file=/etc/sudoers.d/fleet-power
 sleep_targets="sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target"
 
+# Lock (which also turns the screen off) after this many idle seconds. omarchy-init
+# sets 30 minutes; a remote box nobody sits at should go dark sooner.
+set_lock_seconds() {
+    local json
+    json="$(getent passwd "$user" | cut -d: -f6)/.config/omarchy/shell.json"
+    sudo -u "$user" python3 -c '
+import json, sys
+path, seconds = sys.argv[1], int(sys.argv[2])
+with open(path) as f:
+    data = json.load(f)
+data.setdefault("idle", {})["lock"] = seconds
+with open(path, "w") as f:
+    json.dump(data, f, indent=2)
+    f.write("\n")
+' "$json" "$1"
+}
+
 if [ "${1:-}" = "--revert" ]; then
     rm -f "$logind_conf" "$sudoers_file"
     # shellcheck disable=SC2086  # word splitting wanted
     systemctl unmask $sleep_targets
     systemctl kill -s HUP systemd-logind
-    echo ">> Reverted: suspend works again, power off asks for the password"
+    set_lock_seconds 1800
+    echo ">> Reverted: suspend works again, power off asks for the password, lock after 30 minutes"
     exit 0
 fi
 
@@ -38,6 +56,9 @@ CONF
 # shellcheck disable=SC2086  # word splitting wanted
 systemctl mask $sleep_targets > /dev/null 2>&1
 systemctl kill -s HUP systemd-logind
+
+echo ">> Lock and screen off after 5 idle minutes"
+set_lock_seconds 300
 
 echo ">> Power off and reboot without a password for $user (used by \`pc off\`)"
 tmp=$(mktemp)
