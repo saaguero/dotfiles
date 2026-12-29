@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Installs the packages listed in linux/Pacfile (Arch-based systems).
+# Installs the packages listed in linux/Pacfile (Arch-based systems), then the
+# Flatpak apps listed in linux/Flatfile.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -20,3 +21,21 @@ if pacman -Qq vim >/dev/null 2>&1 && printf '%s\n' "${packages[@]}" | grep -qx g
 fi
 
 sudo pacman -S --needed "${packages[@]}"
+
+# Flatpak apps (linux/Flatfile): "app-id [hostname]", from Flathub, for this user.
+FLATFILE="$DIR/linux/Flatfile"
+if [[ -f $FLATFILE ]] && command -v flatpak >/dev/null 2>&1; then
+    flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+    while read -r app host; do
+        [[ -n $host && $host != "$(uname -n)" ]] && continue
+        echo "Installing Flatpak app $app"
+        flatpak install --user -y --noninteractive flathub "$app"
+    done < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$FLATFILE")
+fi
+
+# The pacman build of OBS must not sit next to the Flatpak one (same websocket port,
+# and it is the one without YouTube sign-in).
+if pacman -Qq obs-studio >/dev/null 2>&1 && flatpak info --user com.obsproject.Studio >/dev/null 2>&1; then
+    echo "Removing the pacman obs-studio package (the Flatpak build replaces it)"
+    sudo pacman -R --noconfirm obs-studio
+fi

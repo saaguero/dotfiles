@@ -54,3 +54,13 @@ do
     voiceLookup = require("voice_lookup")
   end
 end
+
+-- Desk toggles (Hyper + 7/8/9: mouse, vertical monitor, everything),
+-- loaded from its own project: ~/projects/streaming-setup
+do
+  local dir = os.getenv("HOME") .. "/projects/streaming-setup/tools"
+  if hs.fs.attributes(dir .. "/desk_keys.lua") then
+    package.path = dir .. "/?.lua;" .. package.path
+    deskKeys = require("desk_keys")
+  end
+end

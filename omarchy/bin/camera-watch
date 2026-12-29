@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Warn while any program holds a camera or capture card open.
+
+A camera on HDMI or USB cannot tell you that something is reading it, so this
+watches from the computer side: it polls which processes have a /dev/video*
+node open and keeps a sticky notification on screen for as long as one does
+("Camera in use: obs"). When the last one lets go, the notification is
+replaced by a short "Camera released".
+
+Only processes of the same user (or all of them, when run as root) can be
+named; a node opened by another user is not visible from here.
+
+Started from ~/.config/hypr/autostart.lua. Run it with --once to print who
+holds a camera right now and exit.
+"""
+import glob
+import os
+import subprocess
+import sys
+import time
+
+POLL_S = 2
+SEND = "omarchy-notification-send"
+APP = "camera-watch"
+
+
+def holders():
+    """Names of the processes that have a video node open, sorted."""
+    names = set()
+    for fd in glob.glob("/proc/[0-9]*/fd/*"):
+        try:
+            target = os.readlink(fd)
+        except OSError:
+            continue
+        if target.startswith("/dev/video"):
+            try:
+                with open(f"/proc/{fd.split('/')[2]}/comm") as comm:
+                    names.add(comm.read().strip())
+            except OSError:
+                pass
+    return sorted(names)
+
+
+def notify(args):
+    """Send a notification and return its id (0 when it could not be sent)."""
+    try:
+        out = subprocess.run([SEND, "--app-name", APP, "-p", *args],
+                             capture_output=True, text=True, timeout=5).stdout.strip()
+        return int(out) if out.isdigit() else 0
+    except (OSError, subprocess.SubprocessError):
+        return 0
+
+
+def main():
+    if "--once" in sys.argv:
+        print(", ".join(holders()) or "no program is using a camera")
+        return
+    shown, note_id = [], 0
+    while True:
+        now = holders()
+        if now != shown:
+            if now:
+                note_id = notify(["-u", "critical", "--sticky", "--transient", "-r", str(note_id),
+                                  "-g", "󰄀", "Camera in use", ", ".join(now)])
+            else:
+                notify(["-u", "low", "--transient", "-t", "3000", "-r", str(note_id),
+                        "-g", "󰄀", "Camera released"])
+                note_id = 0
+            shown = now
+        time.sleep(POLL_S)
+
+
+if __name__ == "__main__":
+    main()

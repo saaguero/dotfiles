@@ -33,3 +33,7 @@ keyd
 # `omarchy-install-terminal ghostty` to make Ghostty the default terminal.
 ghostty
 vivaldi
+
+# Flatpak: for apps whose distro package is cut down. The apps themselves are
+# listed in linux/Flatfile and installed by ./pacman-init too.
+flatpak

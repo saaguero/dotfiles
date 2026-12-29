@@ -1,0 +1,11 @@
+# Flatpak apps for an Arch-based machine, installed by ./pacman-init from Flathub
+# (per user, no sudo). One app id per line; "#" starts a comment. A second word
+# limits the app to the machine with that hostname.
+
+# OBS Studio, the official build. Use this one and not the `obs-studio` pacman
+# package: the Arch package is built without the YouTube account sign-in
+# ("Connect Account" / "Manage Broadcast"), so it can only stream with a pasted
+# key and never shows the broadcast privacy before going live. Its settings live
+# in ~/.var/app/com.obsproject.Studio/config/obs-studio and its /tmp is private.
+# Start it with: flatpak run com.obsproject.Studio
+com.obsproject.Studio omarchy-desktop
