@@ -8,6 +8,8 @@
                                 already maximized, put it back where it was (or, when
                                 that is not known, at a medium size in the center)
   win-snap <action> <address>   same, for a given window instead of the active one
+  win-snap pick                 list every open window in a menu and go to the one
+                                picked (the closest thing here to the Mac's Expose)
   win-snap next|prev            switch to another window, on any workspace (Cmd+Tab
                                 on the Mac): one press goes to the window used just
                                 before; more presses in a row walk further back
@@ -109,12 +111,33 @@ def switch_window(step):
     write_state("switch.json", {"time": time.time(), "order": order, "index": index})
 
 
+def pick_window():
+    """Menu with every open window, most recently used first; focus the one picked."""
+    wins = sorted((c for c in hypr_json("clients") if c.get("mapped") and c["workspace"]["id"] > 0),
+                  key=lambda c: c["focusHistoryID"])
+    if not wins:
+        return
+    rows = {}
+    for number, win in enumerate(wins, 1):
+        app = win["class"].split(".")[-1]
+        title = " ".join((win["title"] or app).split())[:70]
+        rows["%s\t%d  %s" % (title, number, app)] = win["address"]
+    res = subprocess.run(["omarchy-menu-select", "Windows", *rows, "--", "--width", "700"],
+                         capture_output=True, text=True)
+    address = rows.get(res.stdout.strip("\n"))
+    if address:
+        target = 'window = "address:%s"' % address
+        dispatch("hl.dsp.focus({ %s })" % target, "hl.dsp.window.alter_zorder({ mode = \"top\", %s })" % target)
+
+
 def main():
     action = sys.argv[1] if len(sys.argv) > 1 else ""
+    if action == "pick":
+        return pick_window()
     if action in ("next", "prev"):
         return switch_window(1 if action == "next" else -1)
     if action not in ("left", "right", "up", "down", "max"):
-        sys.exit("usage: win-snap left|right|up|down|max|next|prev")
+        sys.exit("usage: win-snap left|right|up|down|max|next|prev|pick")
 
     if len(sys.argv) > 2:  # explicit window address, for scripts and tests
         win = next((c for c in hypr_json("clients") if c["address"] == sys.argv[2]), None)

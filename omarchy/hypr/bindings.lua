@@ -113,6 +113,8 @@ o.rebind("CTRL + ALT + Return", "Maximize window", SNAP .. "max")
 -- This takes the place of Omarchy's next / previous workspace on these keys.
 o.rebind("SUPER + TAB", "Switch to the previous window", SNAP .. "next")
 o.rebind("SUPER + SHIFT + TAB", "Switch windows, the other way", SNAP .. "prev")
+-- Every open window in a menu: type to filter, Enter to go there.
+o.bind(HYPER .. "TAB", "Pick an open window", SNAP .. "pick")
 
 -- Mac text navigation: Cmd + arrows move the caret, never the window focus
 -- Shift extends the selection.
@@ -137,6 +139,28 @@ o.bind(HYPER .. "P", "Pick a repo and open a terminal there",
 
 -- HYPER + C used to start a screen recording with no audio: too easy to hit.
 hl.unbind("SUPER + SHIFT + CTRL + ALT + C")
+
+-- No key cycles a workspace's layout (floating / scrolling / dwindle). Every
+-- workspace floats here; one switched to a tiled layout by accident opens new
+-- windows under the floating ones, where they cannot be raised. The layout can
+-- still be changed with `omarchy-hyprland-workspace-layout-toggle floating`.
+-- (SUPER + L is already the Mac-style Cmd+L below.)
+hl.unbind("SUPER + ALT + L")
+hl.unbind("XF86Display")
+
+-- The bar cycles the layout too: a click on the active workspace's indicator.
+-- So every workspace is held on floating, whatever asks for another layout (the
+-- bar, a key, a saved state file). Remove this block to get the layouts back.
+require("default.hypr.workspace-modes")
+if o.workspace_mode ~= o.floating_only_mode then
+  local set_mode = o.workspace_mode
+  o.floating_only_mode = function(spec)
+    if spec and spec.mode and spec.mode ~= "floating" then spec.mode = "floating" end
+    if spec and spec.default and spec.default ~= "floating" then spec.default = "floating" end
+    return set_mode(spec)
+  end
+  o.workspace_mode = o.floating_only_mode
+end
 
 -- ---------------------------------------------------------------------------
 -- Mac-style Cmd + letter (2026-12-23). The Omarchy tiling binds on plain
@@ -164,10 +188,12 @@ o.rebind("SUPER + SHIFT + N", "Cmd+Shift+N (terminal: new named tmux session)",
 o.rebind("SUPER + SHIFT + W", "Cmd+Shift+W (terminal: kill tmux session)",
   terminal_or("SUPER SHIFT", "W", send_key("CTRL SHIFT", "W")))
 
--- Cmd + 1..9: tmux window N in a terminal, Omarchy workspace N anywhere else.
+-- Cmd + 1..9: tmux window N in a terminal, tab N anywhere else (the app receives
+-- Ctrl + N), as on the Mac. They no longer switch workspaces: only workspace 1 of
+-- each monitor is used, and landing on another one by accident was confusing.
 for n = 1, 9 do
-  o.rebind("SUPER + code:" .. tostring(n + 9), "Workspace " .. n .. " (terminal: tmux window " .. n .. ")",
-    terminal_or("SUPER", tostring(n), o.workspaces.focus(n)))
+  o.rebind("SUPER + code:" .. tostring(n + 9), "Tab " .. n .. " (terminal: tmux window " .. n .. ")",
+    terminal_or("SUPER", tostring(n), send_key("CTRL", tostring(n))))
 end
 
 -- Terminal-style Ctrl editing keys in every text box, same set as the Karabiner

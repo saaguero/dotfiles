@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# pc-phone: the only thing the phone's SSH key may run on the always-on machine.
+#
+# The iPhone (Shortcuts, "Run Script over SSH") asks for `pc on`, `pc off`,
+# `pc status`... Its key is tied to this script in ~/.ssh/authorized_keys, so the
+# phone can drive `pc` and nothing else:
+#
+#   command="/Users/<user>/.local/bin/pc-phone",no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty ssh-ed25519 AAAA... iphone
+#
+# sshd puts what the phone asked for in SSH_ORIGINAL_COMMAND.
+set -uo pipefail
+
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+case "${SSH_ORIGINAL_COMMAND:-}" in
+  "pc on" | "pc off" | "pc off desktop" | "pc status" | "pc watts") ;;
+  *)
+    echo "pc-phone: this key only runs: pc on, pc off, pc off desktop, pc status, pc watts"
+    exit 1
+    ;;
+esac
+
+# Word splitting is safe: the command is one of the literal strings above.
+# shellcheck disable=SC2086
+exec $SSH_ORIGINAL_COMMAND 2>&1
