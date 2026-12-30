@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs the packages listed in linux/Pacfile (Arch-based systems), then the
-# Flatpak apps listed in linux/Flatfile.
+# Flatpak apps listed in linux/Flatfile and, on Omarchy, the apps of linux/Omarchyfile.
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -39,3 +39,17 @@ if pacman -Qq obs-studio >/dev/null 2>&1 && flatpak info --user com.obsproject.S
     echo "Removing the pacman obs-studio package (the Flatpak build replaces it)"
     sudo pacman -R --noconfirm obs-studio
 fi
+
+# Omarchy installers (linux/Omarchyfile): "present | command | hostname".
+OMARCHYFILE="$DIR/linux/Omarchyfile"
+if [[ -f $OMARCHYFILE ]] && command -v omarchy-install-ai-cli >/dev/null 2>&1; then
+    while IFS='|' read -r present command host; do
+        present=$(echo $present) host=$(echo $host)
+        [[ -n $host && $host != "$(uname -n)" ]] && continue
+        present=${present/#\~/$HOME}
+        if [[ -e $present ]] || command -v "$present" >/dev/null 2>&1; then continue; fi
+        echo "Running $command"
+        $command </dev/null
+    done < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' -e '/^$/d' "$OMARCHYFILE")
+fi
+

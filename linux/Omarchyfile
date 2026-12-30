@@ -1,0 +1,20 @@
+# Apps installed with Omarchy's own installers (the way its Install menu does it),
+# run by ./pacman-init on Omarchy machines only. One per line:
+#
+#   <what tells it is already there> | <installer command> | <hostname, optional>
+#
+# The first field is a command name or a path; when it exists the line is skipped,
+# so a second run never redoes an install (some installers rewrite the app's settings).
+# The installers come from Omarchy's package repository and ask for the password.
+
+# Coding agents (Install > AI > CLI). Each one is set up by hand afterwards: sign in.
+claude | omarchy-install-ai-cli claude | omarchy-desktop
+codex  | omarchy-install-ai-cli codex  | omarchy-desktop
+agy    | omarchy-install-ai-cli agy    | omarchy-desktop
+
+# T3 Code (Install > AI > T3 Code): an AppImage that updates itself.
+~/.local/share/t3code/T3-Code.AppImage | omarchy-install-ai-t3-code stable --no-launch | omarchy-desktop
+
+# VS Code (Install > Editor > VS Code): package plus Omarchy's defaults (keyring,
+# updates left to the package manager, theme). It opens VS Code when it ends.
+code | omarchy-install-editor-vscode | omarchy-desktop
