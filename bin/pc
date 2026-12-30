@@ -180,6 +180,12 @@ wait_halt_draw(){ local end=$((SECONDS + 45)) w prev=""; while ((SECONDS < end))
 
 off_server() {
   if ssh_up; then
+    # The port answers, so the machine is running: never cut the plug under it
+    # unless the halt can really be issued from here: the login works and sudo
+    # lists `systemctl halt` as passwordless (`sudo -l` only lists, runs nothing).
+    # Cutting power on a running system risks the disk.
+    ssh-santi-linux 'sudo -n -l 2>/dev/null | grep -q "NOPASSWD:.*systemctl halt"' >/dev/null 2>&1 \
+      || die "it is up but this machine cannot log in and halt it (SSH key or sudo); plug left ON"
     # Hand monitors and mouse back to the Mac first: only the desktop can switch
     # the vertical Samsung (the Mac cannot reach it over HDMI), so once it is off
     # that monitor stays stuck on a dead input.
