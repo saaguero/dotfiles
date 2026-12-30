@@ -93,10 +93,10 @@ if streaming_file then
 end
 
 -- Windows, as on the Mac: HYPER + H/J/K/L puts the window on that half of the
--- monitor (again = next monitor that way), HYPER + M maximizes. Ctrl + Alt +
+-- monitor (again = next monitor that way), HYPER + M maximizes (again = back). Ctrl + Alt +
 -- arrows / Enter do the same, for keyboards without the hyper key.
 local SNAP = os.getenv("HOME") .. "/.local/bin/win-snap "
-o.bind(HYPER .. "M", "Maximize window", SNAP .. "max")
+o.bind(HYPER .. "M", "Maximize window / put it back", SNAP .. "max")
 o.bind(HYPER .. "H", "Window to left half", SNAP .. "left")
 o.bind(HYPER .. "L", "Window to right half", SNAP .. "right")
 o.bind(HYPER .. "K", "Window to top half", SNAP .. "up")
@@ -106,6 +106,13 @@ o.rebind("CTRL + ALT + RIGHT", "Window to right half", SNAP .. "right")
 o.rebind("CTRL + ALT + UP", "Window to top half", SNAP .. "up")
 o.rebind("CTRL + ALT + DOWN", "Window to bottom half", SNAP .. "down")
 o.rebind("CTRL + ALT + Return", "Maximize window", SNAP .. "max")
+
+-- Cmd + Tab as on the Mac: the window used just before, on whatever workspace it is
+-- (Omarchy's Alt + Tab only walks the current workspace, and every app here tends to
+-- sit alone on its own). Pressed again within a moment it walks further back.
+-- This takes the place of Omarchy's next / previous workspace on these keys.
+o.rebind("SUPER + TAB", "Switch to the previous window", SNAP .. "next")
+o.rebind("SUPER + SHIFT + TAB", "Switch windows, the other way", SNAP .. "prev")
 
 -- Mac text navigation: Cmd + arrows move the caret, never the window focus
 -- Shift extends the selection.

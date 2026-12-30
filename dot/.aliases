@@ -82,3 +82,7 @@ alias cl="clear"
 # alias cc="ANTHROPIC_MODEL=claude-opus-4-6[1m] claude --dangerously-skip-permissions"
 alias agents="claude agents"
 alias oc="opencode"
+
+# `stream` (streaming-setup) loses to ImageMagick's /usr/bin/stream on Linux, where
+# ~/.local/bin comes later in PATH.
+[ -x "$HOME/.local/bin/stream" ] && alias stream="$HOME/.local/bin/stream"
