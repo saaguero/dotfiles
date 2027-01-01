@@ -192,6 +192,10 @@ off_server() {
     if command -v desk >/dev/null 2>&1; then
       say "moving monitors and mouse to the Mac (desk mac)..."
       desk mac 2>&1 | tagged || say "  (desk mac failed; switch the monitor inputs by hand)"
+    else
+      # No `desk` here (the phone goes through the always-on Mac): the server
+      # itself hands them over, and only if the work Mac is on to use them.
+      ssh-santi-linux '~/.local/bin/desk _handback' 2>&1 | tagged || true
     fi
     say "remote halt (clean shutdown, board stays powered)..."
     ssh-santi-linux 'sudo -n systemctl halt' || true   # the SSH session drops as the system goes down
